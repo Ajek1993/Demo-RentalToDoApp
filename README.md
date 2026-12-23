@@ -16,16 +16,25 @@ Aplikacja uruchomi się w trybie demo automatycznie (zmienna `VITE_DEMO_MODE=tru
 ## Co zobaczysz w demo
 
 - **Baner demo** na górze strony z przełącznikiem ról Admin / User
-- **~15 przykładowych zleceń** z różnymi statusami, datami i przypisaniami
-- **Pełny CRUD** — tworzenie, edycja, usuwanie, oznaczanie jako ukończone
-- **Przypisywanie pracowników** do zleceń (max 10 osób)
-- **Historia przypisań i edycji** z timestampami
-- **Dyspozycyjność pracowników** — ustawianie dostępności na dni tygodnia
-- **Panel kursów** z eksportem do Excel
-- **Zarządzanie użytkownikami** (widok admina) — lista, zapraszanie, usuwanie
-- **OC sprawcy** — wybór ubezpieczyciela z podglądem dokumentów PDF (placeholder)
-- **Dark mode**, wyszukiwarka, filtr dat, filtr "Tylko moje"
-- **Responsywny design** — mobile-first, dostosowany do telefonów i desktopów
+- **Zlecenia** — tworzenie, edycja, duplikowanie, usuwanie i kończenie; 7 aktywnych i 64 zakończone na start
+- **Centrum powiadomień** — dzwoneczek z nowymi zleceniami, zmianami i prośbami kierowców
+- **Prośby o wypisanie i przekazanie zlecenia** — kierowca prosi, admin akceptuje albo odrzuca
+- **Dyspozycyjność** — zapisany dzień jest zablokowany, kierowca może poprosić o odblokowanie
+- **Wycena po kodzie pocztowym** — wpisz np. `Kłaj 32-015`, a formularz pokaże dystans i kwotę
+- **Panel kursów** z tabelą stawek i eksportem do Excela
+- **OC sprawcy i Assistance** — ubezpieczyciel, stałe miejsca wydań, podgląd PDF (placeholder)
+- **Mapy i telefony** — pinezka otwiera Mapy Google, numery w notatkach są klikalne
+- **Historia przypisań i edycji**, wyszukiwarka, filtr dat, filtr „Tylko moje”
+- **Zarządzanie użytkownikami** (admin), dark mode, widok na telefon
+
+Firma, partnerzy, stawki, auta i osoby są zmyślone.
+
+### Scenariusz na pokaz
+
+- Jako **Admin** otwórz dzwoneczek: czekają dwie prośby (przekazanie zlecenia i odblokowanie dnia)
+- Przełącz na **User** i na zleceniu `KR438DM` kliknij „✓ Zapisano ▾”, aby poprosić o przekazanie
+- Wróć na **Admin**, zaakceptuj prośbę w dzwoneczku i sprawdź, że zlecenie zmieniło kierowcę
+- Dodaj zlecenie z adresem `Kłaj 32-015` i zobacz wycenę pod polem lokalizacji
 
 ## Przełączanie ról
 
@@ -33,8 +42,8 @@ Baner demo pozwala przełączać się między dwoma kontami:
 
 | Rola | Użytkownik | Opis |
 |------|------------|------|
-| **Admin** | Anna Nowak | Pełne uprawnienia — zarządzanie użytkownikami, usuwanie zleceń, podgląd feedbacku |
-| **User** | Jan Kowalski | Standardowy kierowca — tworzenie zleceń, przypisywanie się, dyspozycyjność |
+| **Admin** | Anna Nowak | Pełne uprawnienia — zarządzanie użytkownikami, usuwanie i duplikowanie zleceń, akceptacja próśb |
+| **User** | Jan Kowalski | Standardowy kierowca — tworzenie zleceń, zapisywanie się, prośby, dyspozycyjność |
 
 ## Co posiada więcej wersja produkcyjna
 
@@ -44,7 +53,9 @@ Wersja produkcyjna rozszerza demo o funkcjonalności wymagające backendu:
 - **Autoryzacja** — rejestracja i logowanie przez Supabase Auth (email/hasło), zaproszenia nowych użytkowników
 - **Real-time updates** — zmiany widoczne natychmiast u wszystkich użytkowników bez odświeżania strony (Supabase Realtime / WebSocket)
 - **Push notifications** — powiadomienia o nowych zleceniach nawet gdy aplikacja jest zamknięta (Web Push API + Service Worker + Edge Functions)
-- **Automatyczne przypomnienia** — cron job wysyłający powiadomienia o dyspozycyjności (środa i niedziela, 21:00)
+- **Powiadomienia na grupę WhatsApp** — opcjonalne, przy dodawaniu zlecenia
+- **Szyfrowanie notatek** — notatki są zaszyfrowane w bazie danych
+- **Automatyczne przypomnienia** — cron job wysyłający powiadomienia o dyspozycyjności o ustalonych porach
 - **Progressive Web App (PWA)** — instalacja na urządzeniu, pełna obsługa offline z Service Workerem
 - **Edge Functions** — wysyłka push notifications i zarządzanie użytkownikami po stronie serwera
 - **Zabezpieczenia** — CSP, walidacja payloadów, ograniczenia długości pól, ochrona przed eskalacją uprawnień
@@ -57,6 +68,10 @@ Architektura aplikacji jest modularna — **nowe funkcjonalności można dołoż
 - **Backend (produkcja):** Supabase (PostgreSQL, Auth, Realtime, Edge Functions)
 - **UI:** react-hot-toast, custom CSS (mobile-first), WCAG 2.1 AA
 - **Testy:** Vitest + React Testing Library
+
+## Dane
+
+Kody pocztowe w `public/postal-codes.csv` pochodzą z [GeoNames](https://www.geonames.org/) (licencja [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 ## Skrypty
 
