@@ -6,7 +6,7 @@ create extension if not exists pg_net with schema extensions;
 
 -- 2. Ustaw API URL (zmień na swój URL projektu Supabase)
 -- Format: https://[PROJECT_ID].supabase.co
-alter database postgres set app.settings.api_external_url = 'https://xpjcopzdbovenbhykfsb.supabase.co';
+alter database postgres set app.settings.api_external_url = 'https://your-project-ref.supabase.co';
 
 -- 3. Ustaw service_role_key
 -- UWAGA: Zamień poniższy klucz na swój SERVICE_ROLE_KEY z Supabase Dashboard

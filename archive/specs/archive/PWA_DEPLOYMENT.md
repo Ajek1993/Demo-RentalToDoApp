@@ -36,7 +36,7 @@ Wykonaj plik `supabase/migrations/003_push_notifications.sql` w Supabase SQL Edi
 
 **WAŻNE:** W migracji zmień URL projektu:
 ```sql
-v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+v_service_url := 'https://your-project-ref.supabase.co';
 ```
 Na właściwy URL Twojego projektu (jeśli jest inny).
 
@@ -74,7 +74,7 @@ Następnie wdróż funkcję:
 npx supabase login
 
 # Połącz z projektem
-npx supabase link --project-ref xpjcopzdbovenbhykfsb
+npx supabase link --project-ref your-project-ref
 
 # Wdróż funkcję
 npx supabase functions deploy send-push

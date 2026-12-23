@@ -12,7 +12,7 @@ begin
 
   if v_service_url is null then
     -- Fallback do hardcoded URL (zmień na właściwy)
-    v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+    v_service_url := 'https://your-project-ref.supabase.co';
   end if;
 
   -- Wywołaj Edge Function asynchronicznie używając pg_net
@@ -55,7 +55,7 @@ begin
     v_service_url := current_setting('app.settings.api_external_url', true);
 
     if v_service_url is null then
-      v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+      v_service_url := 'https://your-project-ref.supabase.co';
     end if;
 
     -- Wywołaj Edge Function
@@ -103,7 +103,7 @@ begin
   v_service_url := current_setting('app.settings.api_external_url', true);
 
   if v_service_url is null then
-    v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+    v_service_url := 'https://your-project-ref.supabase.co';
   end if;
 
   -- Wywołaj Edge Function
