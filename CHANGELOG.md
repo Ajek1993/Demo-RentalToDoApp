@@ -5,6 +5,29 @@ Wszystkie istotne zmiany w projekcie System Zleceń Wypożyczalni.
 Format oparty na [Keep a Changelog](https://keepachangelog.com/pl/1.0.0/),
 wersjonowanie według [Semantic Versioning](https://semver.org/lang/pl/).
 
+## [1.8.0] - 2026-12-23
+
+Demo dogoniło wersję produkcyjną (1.1.0 → 1.8.0).
+
+### Dodane
+- **Centrum powiadomień** — dzwoneczek w nagłówku: nowe zlecenia, zmiany w Twoich zleceniach, prośby do akceptacji
+- **Prośba o wypisanie lub przekazanie zlecenia** — kierowca prosi, admin decyduje w dzwoneczku
+- **Blokada dyspozycyjności** — zapisany dzień jest niezmienny; kierowca może poprosić o odblokowanie
+- **Wycena po kodzie pocztowym** — formularz pokazuje miejscowość, dystans i stawkę
+- **Duplikowanie zleceń**, **Assistance**, pinezka do Map Google, klikalne telefony, stałe miejsca wydań OC, panel boczny, model auta, panel stawek
+- **Zakończone zlecenia** ładowane po 50, z wyszukiwarką po całej historii
+- Atrapa bazy odtwarza triggery powiadomień i funkcje bazy (`src/lib/demo-rpc.js`)
+- Komunikat, że w demo powiadomienia push i WhatsApp nie są wysyłane
+
+### Zmienione
+- Fikcyjna flota, partnerzy, stawki i kod oddziału; 64 zakończone zlecenia z kursami
+
+### Naprawione
+- Dyspozycyjność była w demo zawsze pusta (inna nazwa tabeli)
+- Kurs nie znikał po usunięciu lub przywróceniu zlecenia
+- Historia edycji nie pokazywała, kto edytował zlecenie
+- Testy, które się nie uruchamiały albo zawieszały
+
 ## [1.1.0] - 2026-03-02
 
 ### Dodane

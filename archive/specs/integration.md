@@ -3,18 +3,18 @@
 ## Kontekst
 
 Dwie istniejące aplikacje:
-- **rental-app** — główna aplikacja (React + Vite + Supabase Auth, projekt `xpjcopzdbovenbhykfsb`)
+- **rental-app** — główna aplikacja (React + Vite + Supabase Auth, projekt `your-project-ref`)
 - **kursy-app** (`C:\Users\ajek1\Desktop\kursy-app`) — aplikacja do śledzenia kursów kierowców (Next.js + PIN auth)
 
 Cel: wbudować funkcjonalność kursów bezpośrednio do rental-app jako nowa zakładka „Kursy" w tym samym pasku nawigacji. Zalogowany użytkownik jest automatycznie przypisany do swoich kursów — bez osobnego logowania.
 
-Baza danych: ta sama instancja Supabase (`xpjcopzdbovenbhykfsb`), nowa tabela `kursy`.
+Baza danych: ta sama instancja Supabase (`your-project-ref`), nowa tabela `kursy`.
 
 ---
 
 ## Etap 1: Baza danych (Supabase)
 
-Uruchomić ręcznie w **Supabase SQL Editor** (projekt `xpjcopzdbovenbhykfsb`):
+Uruchomić ręcznie w **Supabase SQL Editor** (projekt `your-project-ref`):
 
 ```sql
 CREATE TABLE kursy (

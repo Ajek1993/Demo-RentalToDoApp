@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react'
+import toast from 'react-hot-toast'
 import { useAvailability } from '../hooks/useAvailability'
 import { useScrollLock } from '../hooks/useScrollLock'
 
@@ -18,9 +19,74 @@ function formatDisplayDate(dateStr) {
   return `${dayName} ${d}.${m}.${y}`
 }
 
+function formatSlots(person) {
+  const isUnavail = person.slots.some(s => s.is_unavailable)
+  if (isUnavail) return 'Niedostępny'
+
+  const isFullDay = person.slots.some(s => s.is_full_day)
+  if (isFullDay) return 'Cały dzień'
+
+  return person.slots.map(s =>
+    `${s.start_time?.substring(0, 5)}-${s.end_time?.substring(0, 5)}`
+  ).join(', ')
+}
+
+function PersonRow({ person, onUnlock }) {
+  const [confirming, setConfirming] = useState(false)
+  const [unlocking, setUnlocking] = useState(false)
+  const isUnavail = person.slots.some(s => s.is_unavailable)
+
+  async function handleUnlock() {
+    setUnlocking(true)
+    await onUnlock(person)
+    setUnlocking(false)
+    setConfirming(false)
+  }
+
+  return (
+    <li className={`admin-avail-person ${isUnavail ? 'unavailable' : ''}`}>
+      <div className="admin-avail-person-info">
+        <span className="admin-avail-name">{person.name}</span>
+        <span className={`admin-avail-slots ${isUnavail ? 'unavailable' : ''}`}>
+          {formatSlots(person)}
+        </span>
+      </div>
+      <div className="admin-avail-unlock">
+        {confirming ? (
+          <>
+            <button
+              className="btn-compact btn-secondary"
+              onClick={() => setConfirming(false)}
+              disabled={unlocking}
+            >
+              Anuluj
+            </button>
+            <button
+              className="btn-compact btn-danger"
+              onClick={handleUnlock}
+              disabled={unlocking}
+              aria-label={`Usuń wpis: ${person.name}`}
+            >
+              {unlocking ? 'Usuwam...' : 'Usuń wpis'}
+            </button>
+          </>
+        ) : (
+          <button
+            className="btn-compact btn-secondary"
+            onClick={() => setConfirming(true)}
+            aria-label={`Odblokuj: ${person.name}`}
+          >
+            Odblokuj
+          </button>
+        )}
+      </div>
+    </li>
+  )
+}
+
 export function AdminAvailabilityView({ onClose }) {
   useScrollLock()
-  const { fetchDateAvailability } = useAvailability()
+  const { fetchDateAvailability, unlockDay } = useAvailability()
   const [selectedDate, setSelectedDate] = useState(toDateStr(new Date()))
   const [dateRange, setDateRange] = useState('single') // 'single' | 'range'
   const [endDate, setEndDate] = useState('')
@@ -62,16 +128,20 @@ export function AdminAvailabilityView({ onClose }) {
     setLoading(false)
   }
 
-  function formatSlots(person) {
-    const isUnavail = person.slots.some(s => s.is_unavailable)
-    if (isUnavail) return 'Niedostępny'
+  async function handleUnlock(person, date) {
+    const { error } = await unlockDay(person.userId, date)
+    if (error) {
+      toast.error('Nie udało się odblokować dnia. Spróbuj ponownie.')
+      return
+    }
 
-    const isFullDay = person.slots.some(s => s.is_full_day)
-    if (isFullDay) return 'Cały dzień'
-
-    return person.slots.map(s =>
-      `${s.start_time?.substring(0, 5)}-${s.end_time?.substring(0, 5)}`
-    ).join(', ')
+    toast.success(`Odblokowano dzień: ${person.name}`)
+    const data = await fetchDateAvailability(date)
+    if (dateRange === 'single') {
+      setAvailability(data)
+    } else {
+      setRangeAvailability(prev => ({ ...prev, [date]: data }))
+    }
   }
 
   return (
@@ -142,17 +212,13 @@ export function AdminAvailabilityView({ onClose }) {
               <p className="empty-state">Brak zgłoszonej dyspozycyjności na ten dzień</p>
             ) : (
               <ul className="admin-avail-list">
-                {availability.map((person, i) => {
-                  const isUnavail = person.slots.some(s => s.is_unavailable)
-                  return (
-                    <li key={i} className={`admin-avail-person ${isUnavail ? 'unavailable' : ''}`}>
-                      <span className="admin-avail-name">{person.name}</span>
-                      <span className={`admin-avail-slots ${isUnavail ? 'unavailable' : ''}`}>
-                        {formatSlots(person)}
-                      </span>
-                    </li>
-                  )
-                })}
+                {availability.map((person) => (
+                  <PersonRow
+                    key={person.userId}
+                    person={person}
+                    onUnlock={(p) => handleUnlock(p, selectedDate)}
+                  />
+                ))}
               </ul>
             )}
           </div>
@@ -170,17 +236,13 @@ export function AdminAvailabilityView({ onClose }) {
                       <p className="admin-avail-empty">Brak zgłoszeń</p>
                     ) : (
                       <ul className="admin-avail-list compact">
-                        {persons.map((person, i) => {
-                          const isUnavail = person.slots.some(s => s.is_unavailable)
-                          return (
-                            <li key={i} className={`admin-avail-person ${isUnavail ? 'unavailable' : ''}`}>
-                              <span className="admin-avail-name">{person.name}</span>
-                              <span className={`admin-avail-slots ${isUnavail ? 'unavailable' : ''}`}>
-                                {formatSlots(person)}
-                              </span>
-                            </li>
-                          )
-                        })}
+                        {persons.map((person) => (
+                          <PersonRow
+                            key={person.userId}
+                            person={person}
+                            onUnlock={(p) => handleUnlock(p, date)}
+                          />
+                        ))}
                       </ul>
                     )}
                   </div>

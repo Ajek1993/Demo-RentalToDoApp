@@ -4,8 +4,29 @@ import { supabase } from "../lib/supabase";
 import Modal from "./Modal";
 import { getPeriods, filterByPeriod } from "../lib/periods";
 import { calculatePriceAsync } from "../lib/priceCalculator";
+import {
+  OFFICE_POSTAL_CODE,
+  ROAD_FACTOR,
+  pricingRules,
+  distancePrices,
+  distanceRules,
+  krakowPrice,
+} from "../lib/pricingRules";
 import { findVehicleByPlate } from "../lib/vehicleService";
 import { useScrollLock } from "../hooks/useScrollLock";
+
+const rulePrice = (id) => pricingRules.find((rule) => rule.id === id).price;
+
+// Panel stawek czyta te same liczby co kalkulator, więc nie może się z nim rozjechać
+const STAWKI = [
+  ["Nord serwis/komis", rulePrice("transfer_nord")],
+  ["Vistula serwis/komis", rulePrice("transfer_vistula")],
+  ["Podstawienie/odbiór miasto", krakowPrice],
+  ["Moto Plaza", rulePrice("moto_plaza")],
+  ["Do 40 km od oddziału", distancePrices.upTo40],
+  ["Powyżej 40 km do 100 km", distancePrices.upTo100],
+  ["Każde kolejne rozpoczęte 50 km", distanceRules.pricePerIncrement],
+];
 
 export default function KursyList({ currentUser, profile, onClose }) {
   useScrollLock();
@@ -19,12 +40,13 @@ export default function KursyList({ currentUser, profile, onClose }) {
   const [editKwota, setEditKwota] = useState("");
   const [saving, setSaving] = useState(false);
   const [editErrors, setEditErrors] = useState({});
-  const [detectedCity, setDetectedCity] = useState(null);
-  const [detectedDistance, setDetectedDistance] = useState(null);
+  // Wynik ostatniego „Przelicz ponownie”: skąd wiadomo, jak daleko jest
+  const [recalc, setRecalc] = useState(null);
   const [periods] = useState(getPeriods(12));
   const [selectedPeriod, setSelectedPeriod] = useState(0);
   // Filtry
   const [filterDisplay, setFilterDisplay] = useState(false);
+  const [showStawki, setShowStawki] = useState(false);
   const [filterDate, setFilterDate] = useState("");
   const [filterNr, setFilterNr] = useState("");
   const [filterMarka, setFilterMarka] = useState("");
@@ -113,8 +135,7 @@ export default function KursyList({ currentUser, profile, onClose }) {
     setEditAdres(kurs.adres || "");
     setEditKwota(kurs.kwota || "0");
     setEditErrors({});
-    setDetectedCity(null);
-    setDetectedDistance(null);
+    setRecalc(null);
   }
 
   function validateEdit() {
@@ -143,6 +164,33 @@ export default function KursyList({ currentUser, profile, onClose }) {
     }
   }, []);
 
+  // Kwota z kalkulatora dla adresu kursu. Ubezpieczyciel i flaga „w jedną stronę" są
+  // w powiązanym zleceniu — bez nich kurs w jedną stronę powyżej 100 km wychodził
+  // bez mnożnika ×1,5.
+  async function handleRecalculate() {
+    if (!editing) return;
+
+    let order = null;
+    if (editing.order_id) {
+      const { data } = await supabase
+        .from("orders")
+        .select("insurance_company, is_one_way")
+        .eq("id", editing.order_id)
+        .maybeSingle();
+      order = data;
+    }
+
+    const result = await calculatePriceAsync(editAdres, order?.insurance_company || "", {
+      isOneWay: Boolean(order?.is_one_way),
+    });
+
+    setEditKwota(String(result.price));
+    setRecalc({
+      label: result.place || result.detectedCityName || "",
+      distanceKm: result.distanceKm,
+      oneWay: result.isOneWayApplied,
+    });
+  }
 
   async function handleSaveEdit() {
     if (!editing) return;
@@ -237,6 +285,14 @@ export default function KursyList({ currentUser, profile, onClose }) {
         (kurs.marka || "").toLowerCase().includes(filterMarka.trim().toLowerCase()))
   );
 
+  const recalcText = recalc
+    ? recalc.distanceKm === null
+      ? "Nie rozpoznano miejsca — cena domyślna"
+      : `${recalc.label ? `${recalc.label}, ` : ""}${recalc.distanceKm} km${
+          recalc.oneWay ? " (w jedną stronę, ×1,5)" : ""
+        }`
+    : "";
+
   return (
     <div className="kursy-panel">
       <div className="kursy-header">
@@ -247,6 +303,45 @@ export default function KursyList({ currentUser, profile, onClose }) {
           ✕
         </button>
       </div>
+
+      <div style={{ display: "flex", justifyContent: "flex-end" }}>
+        <button
+          className="button secondary stawki-toggle-btn"
+          onClick={() => setShowStawki(s => !s)}
+          aria-expanded={showStawki}
+        >
+          {showStawki ? "Ukryj stawki" : "Stawki ℹ️"}
+        </button>
+      </div>
+
+      {showStawki && (
+        <div className="stawki-panel">
+          <table className="stawki-table">
+            <tbody>
+              {STAWKI.map(([label, price]) => (
+                <tr key={label}><td>{label}</td><td>{price},00 zł</td></tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="stawki-note">
+            * Kurs w jedną stronę powyżej 100 km od oddziału — mnożnik <strong>×1,5</strong>
+          </p>
+          <p className="stawki-note">
+            Odległość liczymy po kodzie pocztowym z adresu: w linii prostej od oddziału (
+            {OFFICE_POSTAL_CODE}) razy {ROAD_FACTOR.toLocaleString("pl-PL")}. Dane o kodach
+            pocztowych:{" "}
+            <a
+              className="stawki-source"
+              href="https://www.geonames.org/"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              GeoNames
+            </a>{" "}
+            (CC BY 4.0).
+          </p>
+        </div>
+      )}
 
       {loading ? (
         <div className="loading-container">
@@ -398,7 +493,7 @@ export default function KursyList({ currentUser, profile, onClose }) {
               type="text"
               value={editMarka}
               onChange={(e) => setEditMarka(e.target.value)}
-              placeholder="np. Opel Astra (auto-uzupełnienie z CSV)"
+              placeholder="np. Opel Astra"
             />
             <label htmlFor="kurs-edit-adres">Adres (miejsce wydania):</label>
             <input
@@ -410,11 +505,7 @@ export default function KursyList({ currentUser, profile, onClose }) {
               maxLength={200}
             />
             {editErrors.adres && <span className="error">{editErrors.adres}</span>}
-            {detectedCity && detectedDistance && (
-              <span className="detected-marka">
-                {detectedCity}: {detectedDistance} km
-              </span>
-            )}
+            {recalc && <span className="detected-marka">{recalcText}</span>}
             <label htmlFor="kurs-edit-kwota">Kwota (zl):</label>
             <input
               id="kurs-edit-kwota"
@@ -427,12 +518,7 @@ export default function KursyList({ currentUser, profile, onClose }) {
             <button
               type="button"
               className="button secondary"
-              onClick={async () => {
-                const result = await calculatePriceAsync(editAdres);
-                setEditKwota(String(result.price));
-                setDetectedCity(result.detectedCity);
-                setDetectedDistance(result.distanceKm);
-              }}
+              onClick={handleRecalculate}
               style={{ marginBottom: "8px" }}
             >
               Przelicz ponownie

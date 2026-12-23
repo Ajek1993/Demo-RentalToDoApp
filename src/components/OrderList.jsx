@@ -3,6 +3,7 @@ import { useOrders } from '../hooks/useOrders'
 import { supabase } from '../lib/supabase'
 import { OrderCard } from './OrderCard'
 import { OrderForm } from './OrderForm'
+import { useAssignmentRequests } from '../hooks/useAssignmentRequests'
 import { useOnlineStatus } from '../hooks/useOnlineStatus'
 import { useScrollLock } from '../hooks/useScrollLock'
 
@@ -89,14 +90,17 @@ export function OrderList({
   highlightOrderId,
   onHighlightConsumed
 }) {
-  const { orders, loading, myAssignedOrderIds, createOrder, updateOrder, deleteOrder, completeOrder, restoreOrder, permanentlyDeleteOrder, assignToOrder, unassignFromOrder, fetchAssignments, fetchOrderEdits } = useOrders()
+  const { orders, loading, myAssignedOrderIds, completedCount, completedHasMore, completedLoading, loadMoreCompleted, applyCompletedFilter, createOrder, updateOrder, deleteOrder, completeOrder, restoreOrder, permanentlyDeleteOrder, assignToOrder, unassignFromOrder, fetchAssignments, fetchOrderEdits } = useOrders()
   const isOnline = useOnlineStatus()
   const [allUsers, setAllUsers] = useState([])
   const [activeTab, setActiveTab] = useState('active')
   const [tabSwitching, setTabSwitching] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [modalMinimized, setModalMinimized] = useState(false)
+  const { pendingByOrder, createRequest } = useAssignmentRequests(isAdmin ? null : currentUser?.id)
   const [editingOrder, setEditingOrder] = useState(null)
+  // true: editingOrder is only the source of a duplicate, the form creates a new order
+  const [isDuplicating, setIsDuplicating] = useState(false)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [orderToDelete, setOrderToDelete] = useState(null)
   const [deleteAssignments, setDeleteAssignments] = useState([])
@@ -122,15 +126,21 @@ export function OrderList({
     }
   }, [showSearch])
 
-  // Deep link: gdy orders załadowane i highlightOrderId ustawiony — przewiń do karty
+  // Zakładka "Zakończone" jest stronicowana, więc szukajka i filtry muszą trafić
+  // do bazy — inaczej przeszukiwałyby tylko załadowaną stronę. Debounce, żeby nie
+  // strzelać zapytaniem po każdej literze.
   useEffect(() => {
-    if (!highlightOrderId || loading) return
-    const el = document.getElementById(`order-card-${highlightOrderId}`)
-    if (el) {
-      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
-      onHighlightConsumed?.()
-    }
-  }, [highlightOrderId, loading, orders, onHighlightConsumed])
+    if (activeTab !== 'completed') return
+    const timer = setTimeout(() => {
+      applyCompletedFilter({
+        query: searchQuery,
+        dateFrom,
+        dateTo,
+        onlyMine: showOnlyMine
+      })
+    }, searchQuery ? 350 : 0)
+    return () => clearTimeout(timer)
+  }, [activeTab, searchQuery, dateFrom, dateTo, showOnlyMine, applyCompletedFilter])
 
   const handleTabChange = useCallback((tab) => {
     if (tab === activeTab) return
@@ -153,6 +163,11 @@ export function OrderList({
 
   const filteredOrders = useMemo(() => {
     let result = orders.filter(order => order.status === activeTab)
+
+    // Zakończone przychodzą już przefiltrowane i posortowane z bazy (paginacja).
+    // Powtórne filtrowanie lokalne gubiłoby wyniki spoza załadowanej strony.
+    if (activeTab === 'completed') return result
+
     if (showOnlyMine) {
       result = result.filter(order => myAssignedOrderIds.has(order.id))
     }
@@ -184,19 +199,77 @@ export function OrderList({
     return result
   }, [orders, activeTab, showOnlyMine, myAssignedOrderIds, searchQuery, dateFrom, dateTo])
 
+  // Czy zakładka "Zakończone" jest zawężona (szukajka / zakres dat / moje)
+  const hasCompletedFilter = Boolean(searchQuery.trim() || dateFrom || dateTo || showOnlyMine)
+
   const dateGroups = useMemo(() => {
     if (activeTab !== 'active') return null
     return groupOrdersByDate(filteredOrders)
   }, [filteredOrders, activeTab])
 
+  // Deep link (bell, push): bring the card into view. Date groups other than
+  // "Dzisiaj" start collapsed, so a card for tomorrow is not in the DOM until its
+  // group opens. Each pass fixes one obstacle (tab, filters, collapsed group);
+  // the state change re-runs the effect until the card exists and gets scrolled to.
+  useEffect(() => {
+    if (!highlightOrderId || loading || tabSwitching) return
+    const el = document.getElementById(`order-card-${highlightOrderId}`)
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      onHighlightConsumed?.()
+      return
+    }
+
+    const target = orders.find(o => o.id === highlightOrderId)
+    // Not loaded (yet) — wait for the next orders update
+    if (!target) return
+
+    /* eslint-disable react-hooks/set-state-in-effect */
+    if (target.status !== activeTab) {
+      setActiveTab(target.status)
+      return
+    }
+
+    if (!filteredOrders.some(o => o.id === target.id)) {
+      if (showOnlyMine) setShowOnlyMine(false)
+      if (searchQuery) setSearchQuery('')
+      if (dateFrom) setDateFrom('')
+      if (dateTo) setDateTo('')
+      return
+    }
+
+    if (dateGroups) {
+      const groupKey = Object.keys(dateGroups).find(k => dateGroups[k].orders.some(o => o.id === target.id))
+      if (groupKey && collapsedGroups.has(groupKey)) {
+        setCollapsedGroups(prev => {
+          const next = new Set(prev)
+          next.delete(groupKey)
+          return next
+        })
+      }
+    }
+    /* eslint-enable react-hooks/set-state-in-effect */
+  }, [highlightOrderId, loading, tabSwitching, orders, activeTab, filteredOrders, dateGroups, collapsedGroups,
+    showOnlyMine, setShowOnlyMine, searchQuery, setSearchQuery, dateFrom, setDateFrom, dateTo, setDateTo,
+    onHighlightConsumed])
+
   const handleAddOrder = () => {
     setEditingOrder(null)
+    setIsDuplicating(false)
     setModalMinimized(false)
     setShowModal(true)
   }
 
   const handleEditOrder = (order) => {
     setEditingOrder(order)
+    setIsDuplicating(false)
+    setModalMinimized(false)
+    setShowModal(true)
+  }
+
+  const handleDuplicateOrder = (order) => {
+    setEditingOrder(order)
+    setIsDuplicating(true)
     setModalMinimized(false)
     setShowModal(true)
   }
@@ -205,6 +278,7 @@ export function OrderList({
     setShowModal(false)
     setModalMinimized(false)
     setEditingOrder(null)
+    setIsDuplicating(false)
   }
 
   const handleMinimizeModal = () => {
@@ -217,8 +291,10 @@ export function OrderList({
     setShowModal(true)
   }
 
+  const formTitle = !editingOrder ? 'Nowe zlecenie' : isDuplicating ? 'Duplikuj zlecenie' : 'Edytuj zlecenie'
+
   const handleSubmitOrder = async (formData) => {
-    if (editingOrder) {
+    if (editingOrder && !isDuplicating) {
       await updateOrder(editingOrder.id, formData, editingOrder)
     } else {
       await createOrder(formData)
@@ -308,7 +384,7 @@ export function OrderList({
           id="tab-completed"
           onClick={() => handleTabChange('completed')}
         >
-          Zakończone ({orders.filter(o => o.status === 'completed').length})
+          Zakończone ({completedCount})
         </button>
         <button
           className={`tab ${activeTab === 'deleted' ? 'active' : ''}`}
@@ -406,7 +482,7 @@ export function OrderList({
           )}
 
           <div className="orders-container">
-            {tabSwitching ? (
+            {tabSwitching || (activeTab === 'completed' && completedLoading && filteredOrders.length === 0) ? (
               <div className="loading-container">
                 <div className="spinner"></div>
               </div>
@@ -414,7 +490,9 @@ export function OrderList({
               <div className="empty-state">
                 <p>
                   {activeTab === 'active' && (showOnlyMine ? 'Brak przypisanych do Ciebie zleceń' : 'Brak aktywnych zleceń')}
-                  {activeTab === 'completed' && 'Brak zakończonych zleceń'}
+                  {activeTab === 'completed' && (hasCompletedFilter
+                    ? 'Brak zakończonych zleceń pasujących do wyszukiwania'
+                    : 'Brak zakończonych zleceń')}
                   {activeTab === 'deleted' && 'Brak usuniętych zleceń'}
                 </p>
               </div>
@@ -438,6 +516,7 @@ export function OrderList({
                             currentUserId={currentUser?.id}
                             isAdmin={isAdmin}
                             onEdit={handleEditOrder}
+                            onDuplicate={isAdmin ? handleDuplicateOrder : undefined}
                             onComplete={handleCompleteOrder}
                             onDelete={handleDeleteOrder}
                             onRestore={handleRestoreOrder}
@@ -447,6 +526,8 @@ export function OrderList({
                             fetchAssignments={fetchAssignments}
                             fetchOrderEdits={fetchOrderEdits}
                             allUsers={allUsers}
+                            pendingRequest={pendingByOrder[order.id]}
+                            onCreateRequest={isAdmin ? undefined : createRequest}
                             autoOpen={highlightOrderId === order.id}
                           />
                         ))}
@@ -463,6 +544,7 @@ export function OrderList({
                   currentUserId={currentUser?.id}
                   isAdmin={isAdmin}
                   onEdit={handleEditOrder}
+                  onDuplicate={isAdmin ? handleDuplicateOrder : undefined}
                   onComplete={handleCompleteOrder}
                   onDelete={handleDeleteOrder}
                   onRestore={handleRestoreOrder}
@@ -472,9 +554,33 @@ export function OrderList({
                   fetchAssignments={fetchAssignments}
                   fetchOrderEdits={fetchOrderEdits}
                   allUsers={allUsers}
+                  pendingRequest={pendingByOrder[order.id]}
+                  onCreateRequest={isAdmin ? undefined : createRequest}
                   autoOpen={highlightOrderId === order.id}
                 />
               ))
+            )}
+
+            {/* Zakończone ładują się porcjami po 50 — reszta historii jest w bazie
+                i dostępna przez wyszukiwarkę oraz filtr dat */}
+            {activeTab === 'completed' && filteredOrders.length > 0 && (
+              <div className="load-more-row">
+                {completedHasMore ? (
+                  <button
+                    className="btn-load-more"
+                    onClick={loadMoreCompleted}
+                    disabled={completedLoading || !isOnline}
+                  >
+                    {completedLoading ? 'Ładowanie…' : 'Pokaż starsze'}
+                  </button>
+                ) : (
+                  <span className="load-more-info">
+                    {hasCompletedFilter
+                      ? `Znaleziono: ${filteredOrders.length}`
+                      : 'To wszystkie zakończone zlecenia'}
+                  </span>
+                )}
+              </div>
             )}
           </div>
 
@@ -489,13 +595,14 @@ export function OrderList({
           onMouseDown={(e) => { mouseDownOnOverlay.current = e.target === e.currentTarget }}
           onClick={(e) => { if (e.target === e.currentTarget && mouseDownOnOverlay.current) handleMinimizeModal() }}
         >
-          <div className="modal-content" role="dialog" aria-modal="true" aria-label={editingOrder ? 'Edytuj zlecenie' : 'Nowe zlecenie'} onClick={(e) => e.stopPropagation()}>
+          <div className="modal-content" role="dialog" aria-modal="true" aria-label={formTitle} onClick={(e) => e.stopPropagation()}>
             <button className="modal-close-btn" onClick={handleCloseModal} aria-label="Zamknij formularz">✕</button>
-            <h2>{editingOrder ? 'Edytuj zlecenie' : 'Nowe zlecenie'}</h2>
+            <h2>{formTitle}</h2>
             <OrderForm
-              key={editingOrder?.id ?? 'new'}
+              key={editingOrder ? `${isDuplicating ? 'dup' : 'edit'}-${editingOrder.id}` : 'new'}
               onSubmit={handleSubmitOrder}
               initialData={editingOrder}
+              isDuplicate={isDuplicating}
               onCancel={handleCloseModal}
               isAdmin={isAdmin}
             />
@@ -505,7 +612,7 @@ export function OrderList({
 
       {modalMinimized && (
         <div className="draft-resume-banner" onClick={handleResumeDraft}>
-          <span>📝 {editingOrder ? `Edytujesz ${editingOrder.plate}` : 'Nowe zlecenie'} – kliknij, aby kontynuować</span>
+          <span>📝 {!editingOrder ? 'Nowe zlecenie' : isDuplicating ? `Duplikujesz ${editingOrder.plate}` : `Edytujesz ${editingOrder.plate}`} – kliknij, aby kontynuować</span>
           <button
             className="draft-discard-btn"
             onClick={(e) => { e.stopPropagation(); handleCloseModal() }}

@@ -8,7 +8,6 @@ export function DemoBanner() {
     sessionStorage.getItem(DEMO_BANNER_HIDDEN_KEY) === 'true'
   )
   const [currentRole, setCurrentRole] = useState('admin')
-  const [currentName, setCurrentName] = useState('Anna Nowak')
 
   useEffect(() => {
     // Get current user role from profiles
@@ -22,7 +21,6 @@ export function DemoBanner() {
           .single()
         if (profile) {
           setCurrentRole(profile.role)
-          setCurrentName(profile.name || 'Anna Nowak')
         }
       }
     }
@@ -51,7 +49,6 @@ export function DemoBanner() {
     sessionStorage.setItem('demo_auth_user', JSON.stringify(authUser))
 
     setCurrentRole(newRole)
-    setCurrentName(targetUser.name)
     // Reload the page to reflect identity change
     window.location.reload()
   }

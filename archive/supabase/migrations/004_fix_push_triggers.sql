@@ -8,7 +8,7 @@ declare
   v_service_url text;
 begin
   -- Użyj hardcoded URL projektu Supabase
-  v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+  v_service_url := 'https://your-project-ref.supabase.co';
 
   -- Wywołaj Edge Function bez Authorization header
   perform
@@ -37,7 +37,7 @@ declare
 begin
   -- Sprawdź czy status zmienił się na 'completed'
   if NEW.status = 'completed' and (OLD.status is null or OLD.status != 'completed') then
-    v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+    v_service_url := 'https://your-project-ref.supabase.co';
 
     -- Wywołaj Edge Function bez Authorization header
     perform
@@ -71,7 +71,7 @@ begin
   select name into v_user_name from public.profiles where id = NEW.user_id;
   select plate into v_order_plate from public.orders where id = NEW.order_id;
 
-  v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+  v_service_url := 'https://your-project-ref.supabase.co';
 
   -- Wywołaj Edge Function bez Authorization header
   perform

@@ -64,10 +64,10 @@ describe('ErrorBoundary', () => {
     )
 
     const refreshBtn = screen.getByRole('button', { name: /odśwież aplikację/i })
-    expect(refreshBtn).toHaveStyle({
-      background: '#fff',
-      color: '#667eea',
-      border: 'none',
-    })
+    // jsdom's CSSOM serializes `border: none` as "medium", so toHaveStyle cannot
+    // compare these shorthands — read the inline longhands instead
+    expect(refreshBtn).toHaveStyle({ color: '#667eea' })
+    expect(refreshBtn.style.backgroundColor).toBe('rgb(255, 255, 255)')
+    expect(refreshBtn.style.borderStyle).toBe('none')
   })
 })

@@ -2,42 +2,60 @@
  * Reguły cenowe dla kursów
  * Priorytet: niższa liczba = wyższy priorytet (sprawdzana wcześniej)
  */
+
+// Cennik i miejsca w demo są fikcyjne
+
+// Kurs w granicach Krakowa
+export const krakowPrice = 50
+
+// Stawki dystansowe poza Krakowem
+export const distancePrices = {
+  upTo40: 60,
+  upTo100: 90
+}
+
+// Kod pocztowy oddziału — dystans kursu liczony jest od środka tego kodu
+export const OFFICE_POSTAL_CODE = '30-001'
+
+// Droga jest ok. 1,2 razy dłuższa niż linia prosta (mediana dla miast z public/cities.csv)
+export const ROAD_FACTOR = 1.2
+
 export const pricingRules = [
   // Transfer/odbiór serwis/blacharnia/komis - najwyższy priorytet
   {
-    id: 'transfer_grota',
-    name: 'Transfer/odbiór serwis/blacharnia/komis Grota',
+    id: 'transfer_nord',
+    name: 'Transfer/odbiór serwis/blacharnia/komis Nord',
     operationTypes: ['transfer', 'odbiór'],
-    locationKeywords: ['grota'],
+    locationKeywords: ['nord'],
     excludeKeywords: [],
     requiresOC: false,
     requiresSerwis: false, // może być serwis, blacharnia lub komis
     requiresServiceType: true, // wymaga słowa: serwis, blacharnia lub komis
-    price: 25,
+    price: 30,
     priority: 1
   },
   {
-    id: 'transfer_opolska',
-    name: 'Transfer/odbiór serwis/blacharnia/komis Opolska',
+    id: 'transfer_vistula',
+    name: 'Transfer/odbiór serwis/blacharnia/komis Vistula',
     operationTypes: ['transfer', 'odbiór'],
-    locationKeywords: ['opolska'],
+    locationKeywords: ['vistula'],
     excludeKeywords: [],
     requiresOC: false,
     requiresSerwis: false,
     requiresServiceType: true,
-    price: 35,
+    price: 40,
     priority: 2
   },
 
-  // OC Pia/Piekary - przed ogólnym OC
+  // Moto Plaza - stała kwota (też bez OC)
   {
-    id: 'oc_pia',
-    name: 'Wydanie/odbiór OC Pia/Piekary',
+    id: 'moto_plaza',
+    name: 'Wydanie/odbiór Moto Plaza',
     operationTypes: ['wydanie', 'odbiór'],
-    locationKeywords: ['pia', 'piekary'],
+    locationKeywords: ['plaza'],
     excludeKeywords: [],
-    requiresOC: true,
-    price: 45,
+    requiresOC: false,
+    price: 55,
     priority: 10
   },
 
@@ -46,40 +64,25 @@ export const pricingRules = [
     id: 'oc_general',
     name: 'Wydanie/odbiór OC (ubezpieczalnie)',
     operationTypes: ['wydanie', 'odbiór'],
-    locationKeywords: [
-      'anwa', 'anndora', 'opolska', 'grota',
-      'kia patecki', 'patecki', 'partyka',
-      'romanowski', 'dobrygowski', 'dobrzański',
-      'kolanowski', 'kraków', 'krakow'
-    ],
+    locationKeywords: ['nord', 'vistula', 'aurora', 'horyzont', 'meridian', 'kraków', 'krakow'],
     excludeKeywords: ['balice'],
     requiresOC: true,
-    price: 40,
+    // Tylko w Krakowie: gdy adres jest poza miastem, cenę wyznacza tabela dystansowa
+    cityOnly: true,
+    price: krakowPrice,
     priority: 20
   },
 
   // Balice i do 40km
   {
     id: 'balice_40km',
-    name: 'Wydanie/odbiór Balice i do 40km',
+    name: 'Wydanie/odbiór Balice',
     operationTypes: ['wydanie', 'odbiór'],
     locationKeywords: ['balice'],
     excludeKeywords: [],
     requiresOC: false,
-    price: 50,
+    price: distancePrices.upTo40,
     priority: 30
-  },
-
-  // Dystans 40-100km
-  {
-    id: 'distance_40_100',
-    name: 'Wydanie/odbiór 40-100km',
-    operationTypes: ['wydanie', 'odbiór'],
-    locationKeywords: ['40km', '50km', '60km', '70km', '80km', '90km', '100km', '40 km', '50 km', '60 km', '70 km', '80 km', '90 km', '100 km'],
-    excludeKeywords: [],
-    requiresOC: false,
-    price: 70,
-    priority: 40
   },
 
   // Domyślna reguła dla wydanie/odbiór Kraków
@@ -90,7 +93,8 @@ export const pricingRules = [
     locationKeywords: ['kraków', 'krakow'],
     excludeKeywords: ['balice'],
     requiresOC: false,
-    price: 40,
+    cityOnly: true,
+    price: krakowPrice,
     priority: 100
   }
 ]
@@ -99,8 +103,8 @@ export const pricingRules = [
 export const distanceRules = {
   threshold: 100,
   increment: 50,
-  pricePerIncrement: 12
+  pricePerIncrement: 15
 }
 
 // Domyślna cena gdy żadna reguła nie pasuje
-export const defaultPrice = 40
+export const defaultPrice = 50

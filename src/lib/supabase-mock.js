@@ -1,6 +1,8 @@
 // Mock Supabase Client for Demo Mode
 // Compatible with @supabase/supabase-js API
 
+import { createDemoLogic } from './demo-rpc.js'
+
 // ============================================
 // STORAGE HELPER
 // ============================================
@@ -154,6 +156,184 @@ class AuthMock {
 }
 
 // ============================================
+// TABLE WRITES
+// ============================================
+
+// Columns the production database computes when a row is read (it decrypts notes there)
+function withComputedColumns(tableName, row) {
+  if (tableName === 'orders') return { ...row, notes_text: row.notes ?? '' }
+  if (tableName === 'order_edits') return { ...row, changes_text: row.changes ?? {} }
+  return row
+}
+
+function withDefaults(tableName, row) {
+  const newRow = { id: generateId(), ...row }
+  if (tableName === 'assignments') {
+    newRow.assigned_at ??= now()
+    newRow.unassigned_at ??= null
+    newRow.unassigned_by ??= null
+  } else if (tableName === 'order_edits') {
+    newRow.edited_at ??= now()
+  } else {
+    newRow.created_at ??= now()
+  }
+  return newRow
+}
+
+function insertRows(tableName, rows) {
+  const inserted = rows.map(row => withDefaults(tableName, row))
+  setTable(tableName, [...getTable(tableName), ...inserted])
+  emitRealtimeEvent(tableName, 'INSERT', inserted)
+  return inserted
+}
+
+function updateRows(tableName, matches, changes) {
+  const oldRows = []
+  const updated = []
+  const rows = getTable(tableName).map(row => {
+    if (!matches(row)) return row
+    const newRow = { ...row, ...(typeof changes === 'function' ? changes(row) : changes) }
+    oldRows.push(row)
+    updated.push(newRow)
+    return newRow
+  })
+  setTable(tableName, rows)
+  emitRealtimeEvent(tableName, 'UPDATE', updated, oldRows)
+  return updated
+}
+
+function deleteRows(tableName, matches) {
+  const rows = getTable(tableName)
+  const deleted = rows.filter(matches)
+  setTable(tableName, rows.filter(row => !matches(row)))
+  emitRealtimeEvent(tableName, 'DELETE', deleted)
+  return deleted
+}
+
+const demoLogic = createDemoLogic({
+  getTable,
+  insertRows,
+  updateRows,
+  deleteRows,
+  currentUserId: () => JSON.parse(sessionStorage.getItem('demo_auth_user') || 'null')?.id ?? null,
+})
+
+// ============================================
+// FILTERS
+// ============================================
+
+// Splits "a.eq.1,and(b.gte.2,b.lte.3)" on commas outside parentheses
+function splitTopLevel(text) {
+  const parts = []
+  let depth = 0
+  let current = ''
+  for (const char of text) {
+    if (char === '(') depth++
+    if (char === ')') depth--
+    if (char === ',' && depth === 0) {
+      parts.push(current)
+      current = ''
+    } else {
+      current += char
+    }
+  }
+  parts.push(current)
+  return parts.map(part => part.trim()).filter(Boolean)
+}
+
+// SQL LIKE pattern: only % is used by the app, everything else is literal
+function matchesLike(value, pattern) {
+  const text = String(value ?? '').toLowerCase()
+  const pieces = pattern.toLowerCase().split('%')
+  const first = pieces[0]
+  const last = pieces[pieces.length - 1]
+  if (pieces.length === 1) return text === first
+  if (!text.startsWith(first)) return false
+
+  let position = first.length
+  for (const piece of pieces.slice(1, -1)) {
+    const found = text.indexOf(piece, position)
+    if (found === -1) return false
+    position = found + piece.length
+  }
+  return text.length - last.length >= position && text.endsWith(last)
+}
+
+function matchesFilter(row, { type, column, value }) {
+  const actual = row[column]
+  const isEmpty = actual === null || actual === undefined
+  switch (type) {
+    case 'eq':
+      return actual === value
+    case 'neq':
+      return !isEmpty && actual !== value
+    case 'is':
+      return value === null ? isEmpty : actual === value
+    case 'in':
+      return value.includes(actual)
+    case 'gte':
+      return !isEmpty && actual >= value
+    case 'lte':
+      return !isEmpty && actual <= value
+    case 'ilike':
+      return matchesLike(actual, value)
+    default:
+      throw new Error(`Unsupported filter: ${type}`)
+  }
+}
+
+// One condition of .or(): "plate.ilike.%KR%" or "and(date.gte.X,date.lte.Y)"
+function parseCondition(condition) {
+  if (condition.startsWith('and(') && condition.endsWith(')')) {
+    const nested = splitTopLevel(condition.slice(4, -1)).map(parseCondition)
+    return row => nested.every(matches => matches(row))
+  }
+  const [column, type, ...rest] = condition.split('.')
+  const raw = rest.join('.')
+  const value = raw === 'null' ? null : raw
+  return row => matchesFilter(row, { type, column, value })
+}
+
+// NULLs sort last ascending and first descending unless nullsFirst says otherwise, as in Postgres
+function compareRows(a, b, orderings) {
+  for (const { column, ascending, nullsFirst } of orderings) {
+    const aVal = a[column] ?? null
+    const bVal = b[column] ?? null
+    if (aVal === bVal) continue
+    if (aVal === null) return nullsFirst ? -1 : 1
+    if (bVal === null) return nullsFirst ? 1 : -1
+    const comparison = aVal > bVal ? 1 : -1
+    return ascending ? comparison : -comparison
+  }
+  return 0
+}
+
+// ============================================
+// JOINS
+// ============================================
+
+// Reads embedded resources out of a select string:
+//   author:profiles!orders_created_by_fkey(id, name)   one related row
+//   edits_count:order_edits(count)                     [{ count }] of child rows
+//   mine:assignments!inner(user_id)                    child rows; parents without any are dropped
+function parseEmbeds(columns) {
+  return splitTopLevel(columns || '')
+    .map(part => /^(?:(\w+):)?(\w+)(?:!(\w+))?\(([^)]*)\)$/.exec(part.replace(/\s+/g, ' ')))
+    .filter(Boolean)
+    .map(([, alias, table, hint, cols]) => ({
+      alias: alias || table,
+      table,
+      hint,
+      columns: cols.split(',').map(c => c.trim()),
+    }))
+}
+
+function pickColumns(row, columns) {
+  if (columns.includes('*')) return row
+  return Object.fromEntries(columns.map(column => [column, row[column]]))
+}
+
+// ============================================
 // QUERY BUILDER
 // ============================================
 
@@ -161,9 +341,12 @@ class QueryBuilder {
   constructor(tableName) {
     this.tableName = tableName
     this.filters = []
+    this.orFilters = []
+    this.orderings = []
     this.singleMode = null // 'single' | 'maybeSingle' | null
     this.columns = null
-    this.ordering = null
+    this.countMode = false
+    this.headOnly = false
     this.limitVal = null
     this.rangeVal = null
     this.insertData = null
@@ -171,8 +354,10 @@ class QueryBuilder {
     this.deleteMode = false
   }
 
-  select(columns = '*') {
+  select(columns = '*', { count, head = false } = {}) {
     this.columns = columns
+    this.countMode = Boolean(count)
+    this.headOnly = head
     return this
   }
 
@@ -191,53 +376,26 @@ class QueryBuilder {
     return this
   }
 
-  // Filter methods
-  eq(column, value) {
-    this.filters.push({ type: 'eq', column, value })
+  addFilter(type, column, value) {
+    this.filters.push({ type, column, value })
     return this
   }
 
-  neq(column, value) {
-    this.filters.push({ type: 'neq', column, value })
-    return this
-  }
-
-  is(column, value) {
-    this.filters.push({ type: 'is', column, value })
-    return this
-  }
-
-  in(column, values) {
-    this.filters.push({ type: 'in', column, values })
-    return this
-  }
-
-  gte(column, value) {
-    this.filters.push({ type: 'gte', column, value })
-    return this
-  }
-
-  lte(column, value) {
-    this.filters.push({ type: 'lte', column, value })
-    return this
-  }
+  eq(column, value) { return this.addFilter('eq', column, value) }
+  neq(column, value) { return this.addFilter('neq', column, value) }
+  is(column, value) { return this.addFilter('is', column, value) }
+  in(column, values) { return this.addFilter('in', column, values) }
+  gte(column, value) { return this.addFilter('gte', column, value) }
+  lte(column, value) { return this.addFilter('lte', column, value) }
+  ilike(column, pattern) { return this.addFilter('ilike', column, pattern) }
 
   or(filterString) {
-    // Basic OR support - handles simple cases like "status.eq.active,status.eq.completed"
-    const conditions = filterString.split(',').map(s => s.trim())
-    conditions.forEach(condition => {
-      const match = condition.match(/(\w+)\.(eq|neq|is|gte|lte)\.([^]+)/)
-      if (match) {
-        const [, column, op, value] = match
-        const decodedValue = value === 'null' ? null : value.replace(/^'(.*)'$/, '$1')
-        this.filters.push({ type: op, column, value: decodedValue, or: true })
-      }
-    })
+    this.orFilters.push(splitTopLevel(filterString).map(parseCondition))
     return this
   }
 
-  order(column, { ascending = true } = {}) {
-    this.ordering = { column, ascending }
+  order(column, { ascending = true, nullsFirst = !ascending } = {}) {
+    this.orderings.push({ column, ascending, nullsFirst })
     return this
   }
 
@@ -261,310 +419,106 @@ class QueryBuilder {
     return this
   }
 
-  // Apply filters to data
-  applyFilters(data) {
-    let result = [...data]
+  // Filters on the table itself; "alias.column" filters belong to an embedded resource
+  matches(row) {
+    const readable = withComputedColumns(this.tableName, row)
+    return (
+      this.filters.every(f => f.column.includes('.') || matchesFilter(readable, f)) &&
+      this.orFilters.every(conditions => conditions.some(matches => matches(readable)))
+    )
+  }
 
-    this.filters.forEach(filter => {
-      if (filter.or && result.length > 0) {
-        // OR logic - create new result set
-        const orResult = this.applySingleFilter(result, filter)
-        // Merge with existing result (union)
-        const existingIds = result.map(row => row.id)
-        orResult.forEach(row => {
-          if (!existingIds.includes(row.id)) {
-            result.push(row)
+  resolveEmbeds(rows) {
+    const embeds = parseEmbeds(this.columns)
+    let result = rows.map(row => withComputedColumns(this.tableName, row))
+
+    for (const embed of embeds) {
+      const related = getTable(embed.table)
+      const childKey = `${this.tableName.replace(/s$/, '')}_id` // orders -> order_id
+      const isChild = embed.columns.includes('count') || embed.hint === 'inner'
+
+      if (isChild) {
+        const filters = this.filters
+          .filter(f => f.column.startsWith(`${embed.alias}.`))
+          .map(f => ({ ...f, column: f.column.slice(embed.alias.length + 1) }))
+        const childrenByParent = new Map()
+        for (const child of related) {
+          if (!filters.every(f => matchesFilter(child, f))) continue
+          const siblings = childrenByParent.get(child[childKey]) || []
+          siblings.push(child)
+          childrenByParent.set(child[childKey], siblings)
+        }
+        result = result.map(row => {
+          const children = childrenByParent.get(row.id) || []
+          return {
+            ...row,
+            [embed.alias]: embed.columns.includes('count')
+              ? [{ count: children.length }]
+              : children.map(child => pickColumns(child, embed.columns)),
           }
         })
+        if (embed.hint === 'inner') result = result.filter(row => row[embed.alias].length > 0)
       } else {
-        // AND logic
-        result = this.applySingleFilter(result, filter)
+        // assignments_user_id_fkey -> user_id
+        const foreignKey = embed.hint
+          ? embed.hint.slice(this.tableName.length + 1).replace(/_fkey$/, '')
+          : `${embed.table.replace(/s$/, '')}_id`
+        result = result.map(row => {
+          const match = related.find(item => item.id === row[foreignKey])
+          return { ...row, [embed.alias]: match ? pickColumns(match, embed.columns) : null }
+        })
       }
-    })
+    }
 
     return result
   }
 
-  applySingleFilter(data, filter) {
-    return data.filter(row => {
-      const value = row[filter.column]
-
-      switch (filter.type) {
-        case 'eq':
-          return value === filter.value
-        case 'neq':
-          return value !== filter.value
-        case 'is':
-          return filter.value === null ? (value === null || value === undefined) : (value !== null && value !== undefined)
-        case 'in':
-          return filter.values.includes(value)
-        case 'gte':
-          return value >= filter.value
-        case 'lte':
-          return value <= filter.value
-        default:
-          return true
-      }
-    })
-  }
-
-  // Resolve joins (e.g., profiles(*), user_profile:profiles!fkey(id, name))
-  resolveJoins(data) {
-    if (!this.columns) {
-      return data
-    }
-
-    // Parse Supabase join syntax:
-    // - profiles(*)
-    // - user_profile:profiles!assignments_user_id_fkey(id, name)
-    const joinRegex = /([\w]+):([\w]+)!([\w_]+)\((\*|[^)]+)\)/g
-    const simpleJoinRegex = /(\w+)\((\*|[^)]+)\)/g
-
-    const joins = []
-    let match
-
-    // First try complex syntax with foreign key
-    const complexColumns = this.columns.replace(/,\s*/g, ', ')
-    while ((match = joinRegex.exec(complexColumns)) !== null) {
-      joins.push({
-        alias: match[1],      // e.g., user_profile
-        table: match[2],      // e.g., profiles
-        fkey: match[3],       // e.g., assignments_user_id_fkey
-        columns: match[4],    // e.g., id, name or *
-      })
-    }
-
-    // Then try simple syntax without foreign key
-    // Remove complex joins from string first to avoid double-matching
-    const simpleColumns = this.columns.replace(joinRegex, '')
-    while ((match = simpleJoinRegex.exec(simpleColumns)) !== null) {
-      const alias = match[1]
-      // Skip if alias already captured by complex regex
-      if (joins.some(j => j.alias === alias)) continue
-      joins.push({
-        alias: alias,
-        table: alias === 'profile' ? 'profiles' : alias + 's',
-        columns: match[2],
-      })
-    }
-
-    if (joins.length === 0) {
-      return data
-    }
-
-    // Resolve each join
-    return data.map(row => {
-      const result = { ...row }
-
-      joins.forEach(join => {
-        const targetTable = join.table
-        // Find foreign key - try common patterns
-        let foreignKey = null
-        const possibleKeys = []
-
-        // Extract FK column name from fkey string (e.g., "assignments_assigned_by_fkey" -> "assigned_by")
-        if (join.fkey) {
-          const fkeyMatch = join.fkey.match(/^[\w]+?_(.+)_fkey$/)
-          if (fkeyMatch) {
-            possibleKeys.push(fkeyMatch[1])
-          }
-        }
-
-        possibleKeys.push(
-          `${targetTable.slice(0, -1)}_id`,  // profiles -> profile_id
-          `${targetTable}_id`,                // profiles -> profiles_id
-          `user_id`,                          // default for profiles
-        )
-
-        for (const key of possibleKeys) {
-          if (row[key] !== undefined) {
-            foreignKey = key
-            break
-          }
-        }
-
-        if (foreignKey && row[foreignKey]) {
-          const relatedData = getTable(targetTable)
-          const related = relatedData.find(item => item.id === row[foreignKey])
-
-          if (related) {
-            // Filter columns if specific ones requested
-            if (join.columns !== '*') {
-              const cols = join.columns.split(',').map(c => c.trim())
-              const filtered = {}
-              cols.forEach(col => {
-                filtered[col] = related[col]
-              })
-              result[join.alias] = filtered
-            } else {
-              result[join.alias] = related
-            }
-          }
-        }
-      })
-
-      return result
-    })
-  }
-
-  // Execute query
   async execute() {
-    let data = getTable(this.tableName)
-
-    // INSERT
     if (this.insertData) {
-      const now = new Date().toISOString()
-      const inserted = this.insertData.map(row => {
-        const newRow = {
-          id: row.id || generateId(),
-          ...row,
-        }
-        // Add timestamp based on table
-        if (this.tableName === 'assignments') {
-          if (!newRow.assigned_at) {
-            newRow.assigned_at = now
-          }
-          // Ensure null defaults for unassigned fields (not undefined)
-          if (newRow.unassigned_at === undefined) {
-            newRow.unassigned_at = null
-          }
-          if (newRow.unassigned_by === undefined) {
-            newRow.unassigned_by = null
-          }
-        } else if (!newRow.created_at) {
-          newRow.created_at = now
-        }
-        return newRow
-      })
-
-      const currentData = getTable(this.tableName)
-      const newData = [...currentData, ...inserted]
-      setTable(this.tableName, newData)
-
-      // Emit realtime events
-      this.emitRealtimeEvent('INSERT', inserted)
-
-      // Return inserted data (with joins if .select() was chained)
-      data = this.resolveJoins(inserted)
-      return this.applyTerminal(data)
+      if (this.tableName === 'assignments' && this.hasDuplicateAssignment()) {
+        return { data: null, error: { code: '23505', message: 'duplicate key value violates unique constraint' } }
+      }
+      const inserted = insertRows(this.tableName, this.insertData)
+      demoLogic.afterInsert(this.tableName, inserted)
+      return this.applyTerminal(this.resolveEmbeds(inserted))
     }
 
-    // UPDATE
+    const matches = row => this.matches(row)
+
     if (this.updateData !== null) {
-      data = this.applyFilters(data)
-
-      // Keep old rows before mutation for realtime events
-      const oldRows = data.map(row => ({ ...row }))
-
-      const updated = data.map(row => ({
-        ...row,
-        ...this.updateData,
-      }))
-
-      // Replace updated rows in table
-      const currentData = getTable(this.tableName)
-      const updatedIds = updated.map(u => u.id)
-      const newData = currentData.map(row =>
-        updatedIds.includes(row.id)
-          ? updated.find(u => u.id === row.id)
-          : row
-      )
-      setTable(this.tableName, newData)
-
-      // Emit realtime events with old rows
-      this.emitRealtimeEvent('UPDATE', updated, oldRows)
-
-      // Return updated data (with joins if .select() was chained)
-      data = this.resolveJoins(updated)
-      return this.applyTerminal(data)
+      return this.applyTerminal(this.resolveEmbeds(updateRows(this.tableName, matches, this.updateData)))
     }
 
-    // DELETE
     if (this.deleteMode) {
-      data = this.applyFilters(data)
-      const deletedIds = data.map(row => row.id)
-
-      const currentData = getTable(this.tableName)
-      const newData = currentData.filter(row => !deletedIds.includes(row.id))
-      setTable(this.tableName, newData)
-
-      // Emit realtime events
-      this.emitRealtimeEvent('DELETE', data)
-
-      return { data, error: null }
+      return { data: deleteRows(this.tableName, matches), error: null }
     }
 
-    // SELECT (default)
-    data = this.applyFilters(data)
+    let data = this.resolveEmbeds(getTable(this.tableName).filter(matches))
+    const count = this.countMode ? data.length : null
+    if (this.headOnly) return { data: null, count, error: null }
 
-    // Apply ordering
-    if (this.ordering) {
-      data.sort((a, b) => {
-        const aVal = a[this.ordering.column]
-        const bVal = b[this.ordering.column]
-        const comparison = aVal > bVal ? 1 : aVal < bVal ? -1 : 0
-        return this.ordering.ascending ? comparison : -comparison
-      })
-    }
+    if (this.orderings.length > 0) data.sort((a, b) => compareRows(a, b, this.orderings))
+    if (this.rangeVal) data = data.slice(this.rangeVal.from, this.rangeVal.to + 1)
+    if (this.limitVal !== null) data = data.slice(0, this.limitVal)
 
-    // Apply limit
-    if (this.limitVal !== null) {
-      data = data.slice(0, this.limitVal)
-    }
-
-    // Apply range
-    if (this.rangeVal) {
-      data = data.slice(this.rangeVal.from, this.rangeVal.to + 1)
-    }
-
-    data = this.resolveJoins(data)
-    return this.applyTerminal(data)
+    return { ...this.applyTerminal(data), count }
   }
 
-  // Apply single/maybeSingle terminal
+  // Unique index of the production database: one active assignment per person and order
+  hasDuplicateAssignment() {
+    const active = getTable('assignments').filter(a => !a.unassigned_at)
+    return this.insertData.some(row =>
+      active.some(a => a.order_id === row.order_id && a.user_id === row.user_id)
+    )
+  }
+
   applyTerminal(data) {
-    if (this.singleMode === 'single') {
-      if (data.length === 0) {
-        return { data: null, error: { message: 'No rows returned' } }
-      }
-      return { data: data[0], error: null }
+    if (!this.singleMode) return { data, error: null }
+    if (data.length > 1) return { data: null, error: { message: 'Multiple rows returned' } }
+    if (data.length === 0 && this.singleMode === 'single') {
+      return { data: null, error: { message: 'No rows returned' } }
     }
-
-    if (this.singleMode === 'maybeSingle') {
-      if (data.length === 0) {
-        return { data: null, error: null }
-      }
-      if (data.length > 1) {
-        return { data: data[0], error: { message: 'Multiple rows returned' } }
-      }
-      return { data: data[0], error: null }
-    }
-
-    return { data, error: null }
-  }
-
-  // Realtime event emission
-  emitRealtimeEvent(eventType, payload, oldRows = null) {
-    setTimeout(() => {
-      globalDemoChannels.forEach(channel => {
-        channel.listeners.forEach(listener => {
-          if (listener.event === 'postgres_changes') {
-            const { config, callback } = listener
-            if (config.event === '*' || config.event === eventType) {
-              if (!config.table || config.table === this.tableName) {
-                payload.forEach((row, index) => {
-                  callback({
-                    eventType,
-                    new: eventType === 'DELETE' ? null : row,
-                    old: eventType === 'DELETE' ? row : (oldRows ? oldRows[index] : null),
-                  })
-                })
-              }
-            }
-          }
-        })
-      })
-    }, 50) // 50ms delay
+    return { data: data[0] ?? null, error: null }
   }
 
   // Thenable for async/await support
@@ -586,6 +540,34 @@ class QueryBuilder {
 // ============================================
 
 const globalDemoChannels = []
+
+// Channel filters have the form "user_id=eq.<value>"
+function matchesChannelFilter(filter, row) {
+  if (!filter) return true
+  const [column, condition] = filter.split('=')
+  return String(row[column]) === condition.replace(/^eq\./, '')
+}
+
+function emitRealtimeEvent(tableName, eventType, rows, oldRows = null) {
+  if (rows.length === 0) return
+  setTimeout(() => {
+    for (const channel of [...globalDemoChannels]) {
+      for (const { event, config, callback } of channel.listeners) {
+        if (event !== 'postgres_changes') continue
+        if (config.event !== '*' && config.event !== eventType) continue
+        if (config.table && config.table !== tableName) continue
+        rows.forEach((row, index) => {
+          if (!matchesChannelFilter(config.filter, row)) return
+          callback({
+            eventType,
+            new: eventType === 'DELETE' ? {} : row,
+            old: eventType === 'DELETE' ? row : (oldRows ? oldRows[index] : {}),
+          })
+        })
+      }
+    }
+  }, 50) // 50ms delay
+}
 
 class ChannelMock {
   constructor(name) {
@@ -663,19 +645,12 @@ async function invokeFunction(functionName, { body } = {}) {
       if (action === 'delete-user') {
         const { userId } = body
 
-        // Remove profile
-        let profiles = getTable('profiles')
-        profiles = profiles.filter(p => p.id !== userId)
-        setTable('profiles', profiles)
-
-        // Remove related data
-        let assignments = getTable('assignments')
-        assignments = assignments.filter(a => a.user_id !== userId)
-        setTable('assignments', assignments)
-
-        let availability = getTable('dyspozycyjnosc')
-        availability = availability.filter(a => a.user_id !== userId)
-        setTable('dyspozycyjnosc', availability)
+        // Same cascade as in the production database
+        deleteRows('profiles', p => p.id === userId)
+        for (const table of ['assignments', 'availability', 'availability_unlock_requests', 'notifications']) {
+          deleteRows(table, row => row.user_id === userId)
+        }
+        deleteRows('assignment_requests', r => r.requester_id === userId || r.target_user_id === userId)
 
         return { data: { success: true }, error: null }
       }
@@ -693,26 +668,6 @@ async function invokeFunction(functionName, { body } = {}) {
 }
 
 // ============================================
-// RPC (Stored Procedures)
-// ============================================
-
-async function rpc(functionName, params) {
-  switch (functionName) {
-    case 'delete_kurs_by_order_id': {
-      const { order_id } = params
-      let kursy = getTable('kursy')
-      kursy = kursy.filter(k => k.order_id !== order_id)
-      setTable('kursy', kursy)
-
-      return { data: null, error: null }
-    }
-
-    default:
-      return { data: null, error: { message: `Unknown RPC function: ${functionName}` } }
-  }
-}
-
-// ============================================
 // CLIENT FACTORY
 // ============================================
 
@@ -725,7 +680,7 @@ function createDemoClient() {
     functions: {
       invoke: invokeFunction,
     },
-    rpc,
+    rpc: demoLogic.rpc,
   }
 }
 

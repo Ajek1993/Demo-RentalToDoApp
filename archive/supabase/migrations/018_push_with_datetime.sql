@@ -8,7 +8,7 @@ DECLARE
   v_user_name text;
   v_push_secret text;
 BEGIN
-  v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+  v_service_url := 'https://your-project-ref.supabase.co';
   SELECT name INTO v_user_name FROM public.profiles WHERE id = NEW.created_by;
   SELECT decrypted_secret INTO v_push_secret FROM vault.decrypted_secrets WHERE name = 'push_secret' LIMIT 1;
 
@@ -44,7 +44,7 @@ DECLARE
   v_push_secret text;
 BEGIN
   IF NEW.status = 'completed' AND (OLD.status IS NULL OR OLD.status != 'completed') THEN
-    v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+    v_service_url := 'https://your-project-ref.supabase.co';
     SELECT name INTO v_user_name FROM public.profiles WHERE id = auth.uid();
     SELECT decrypted_secret INTO v_push_secret FROM vault.decrypted_secrets WHERE name = 'push_secret' LIMIT 1;
 
@@ -81,7 +81,7 @@ DECLARE
   v_push_secret text;
 BEGIN
   IF NEW.status = 'deleted' AND (OLD.status IS NULL OR OLD.status != 'deleted') THEN
-    v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+    v_service_url := 'https://your-project-ref.supabase.co';
     SELECT name INTO v_user_name FROM public.profiles WHERE id = auth.uid();
     SELECT decrypted_secret INTO v_push_secret FROM vault.decrypted_secrets WHERE name = 'push_secret' LIMIT 1;
 

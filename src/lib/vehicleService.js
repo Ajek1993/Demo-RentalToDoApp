@@ -1,14 +1,17 @@
 /**
- * Serwis do wyszukiwania marki pojazdu po numerze rejestracyjnym
- * Dane pobierane z pliku public/vehicles.csv
+ * Serwis do wyszukiwania modelu pojazdu po numerze rejestracyjnym
+ * Dane pobierane z tabeli `vehicles` (odczyt tylko po zalogowaniu)
  */
+
+import { supabase } from './supabase'
+import { fetchAllRows } from './fetchAllRows'
 
 let vehiclesCache = null
 let loadingPromise = null
 
 /**
- * Ładuje i parsuje plik CSV z pojazdami
- * @returns {Promise<Map<string, string>>} Mapa nr_rej -> marka
+ * Ładuje katalog pojazdów
+ * @returns {Promise<Map<string, string>>} Mapa nr_rej -> model
  */
 export async function loadVehicles() {
   if (vehiclesCache) return vehiclesCache
@@ -18,39 +21,19 @@ export async function loadVehicles() {
 
   loadingPromise = (async () => {
     try {
-      const response = await fetch('/vehicles.csv')
-      if (!response.ok) {
-        console.warn('Nie udało się pobrać vehicles.csv:', response.status)
-        vehiclesCache = new Map()
-        return vehiclesCache
-      }
+      const { data, error } = await fetchAllRows(() =>
+        supabase.from('vehicles').select('plate, model').order('plate')
+      )
+      if (error) throw error
 
-      const text = await response.text()
-      const lines = text.trim().split('\n')
-      const vehicles = new Map()
+      const vehicles = new Map(data.map(({ plate, model }) => [plate, model]))
 
-      // Pomiń nagłówek (pierwsza linia)
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim()
-        if (!line) continue
-
-        // Parsuj CSV (obsługa przecinków w cudzysłowach)
-        const match = line.match(/^([^,]+),(.*)$/)
-        if (match) {
-          const plate = match[1].trim().toUpperCase()
-          const brand = match[2].trim().replace(/^"|"$/g, '') // usuń cudzysłowy
-          if (plate) {
-            vehicles.set(plate, brand)
-          }
-        }
-      }
-
-      vehiclesCache = vehicles
-      return vehiclesCache
+      // Pustego wyniku nie zapamiętujemy, żeby kolejne wyszukiwanie spróbowało ponownie
+      if (vehicles.size > 0) vehiclesCache = vehicles
+      return vehicles
     } catch (error) {
-      console.error('Błąd ładowania vehicles.csv:', error)
-      vehiclesCache = new Map()
-      return vehiclesCache
+      console.error('Błąd ładowania pojazdów:', error)
+      return new Map()
     } finally {
       loadingPromise = null
     }
@@ -60,21 +43,21 @@ export async function loadVehicles() {
 }
 
 /**
- * Znajduje markę pojazdu po numerze rejestracyjnym
+ * Znajduje model pojazdu po numerze rejestracyjnym
  * @param {string} plate - Numer rejestracyjny
- * @returns {Promise<string|null>} Marka pojazdu lub null jeśli nie znaleziono
+ * @returns {Promise<string|null>} Model pojazdu lub null jeśli nie znaleziono
  */
 export async function findVehicleByPlate(plate) {
   if (!plate) return null
 
   const vehicles = await loadVehicles()
-  const normalizedPlate = plate.trim().toUpperCase().replace(/\s+/g, '')
+  const normalizedPlate = plate.toUpperCase().replace(/\s+/g, '')
 
   return vehicles.get(normalizedPlate) || null
 }
 
 /**
- * Czyści cache (np. po aktualizacji pliku CSV)
+ * Czyści cache (np. po aktualizacji katalogu pojazdów)
  */
 export function clearVehiclesCache() {
   vehiclesCache = null

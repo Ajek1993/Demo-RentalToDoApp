@@ -13,7 +13,7 @@ DECLARE
   v_service_url text;
   v_push_secret text;
 BEGIN
-  v_service_url := 'https://xpjcopzdbovenbhykfsb.supabase.co';
+  v_service_url := 'https://your-project-ref.supabase.co';
   SELECT decrypted_secret INTO v_push_secret
     FROM vault.decrypted_secrets
     WHERE name = 'push_secret'

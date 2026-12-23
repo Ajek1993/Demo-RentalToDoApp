@@ -259,7 +259,7 @@ Komentarz:
 
 ### 4.6 Hardcodowane URL Supabase w SQL
 **Status:** WARN
-URL `https://xpjcopzdbovenbhykfsb.supabase.co` hardcodowany w 4 funkcjach:
+URL `https://your-project-ref.supabase.co` hardcodowany w 4 funkcjach:
 
 | Funkcja | Linia |
 |---------|-------|

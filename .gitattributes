@@ -1,0 +1,11 @@
+# Keep LF in the working copy on every OS. With core.autocrlf=true Windows checkouts got CRLF,
+# which breaks the LF check on public/postal-codes.csv.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.ico binary
+*.pdf binary
+*.xlsx binary
+*.woff binary
+*.woff2 binary

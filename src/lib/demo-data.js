@@ -1,6 +1,7 @@
-// Demo data seed for sessionStorage-based mock database
+// Demo data seed for sessionStorage-based mock database.
+// Every person, plate, phone number and business partner below is made up.
+// Phone numbers use area numbers starting with 0, which are never assigned.
 
-// Helper: generate UUID v4
 function generateId() {
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
     const r = Math.random() * 16 | 0
@@ -9,14 +10,19 @@ function generateId() {
   })
 }
 
-// Helper: get relative date
+const pad = n => String(n).padStart(2, '0')
+
+// Local calendar day, not UTC: after midnight in Poland UTC still shows yesterday
+function toDateString(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
 function getRelativeDate(daysOffset = 0) {
   const date = new Date()
   date.setDate(date.getDate() + daysOffset)
-  return date.toISOString().split('T')[0]
+  return toDateString(date)
 }
 
-// Helper: get relative datetime
 function getRelativeDateTime(daysOffset = 0, hour = 12) {
   const date = new Date()
   date.setDate(date.getDate() + daysOffset)
@@ -24,26 +30,180 @@ function getRelativeDateTime(daysOffset = 0, hour = 12) {
   return date.toISOString()
 }
 
-// Demo user (compatible with Supabase auth user)
-// Returns current user from sessionStorage if available, otherwise default admin
+// For things that just happened: always in the past, whatever the time of day
+function minutesAgo(minutes) {
+  return new Date(Date.now() - minutes * 60000).toISOString()
+}
+
+const ADMIN = 'demo-admin-id'
+const JAN = 'demo-user-1'
+const PIOTR = 'demo-user-2'
+const MARIA = 'demo-user-3'
+const TOMASZ = 'demo-user-4'
+const DRIVERS = [JAN, PIOTR, MARIA, TOMASZ]
+
+const VEHICLES = {
+  KR101DM: 'Toyota Corolla',
+  KR214DM: 'Skoda Octavia',
+  KR327DM: 'Hyundai Tucson',
+  KR438DM: 'Kia Ceed',
+  KR549DM: 'Volkswagen Golf',
+  KR655DM: 'Ford Focus',
+  KR762DM: 'Dacia Duster',
+  KR873DM: 'Opel Astra',
+  KR984DM: 'Renault Clio',
+  WA120DM: 'BMW Seria 3',
+  WA231DM: 'Audi A4',
+  WA342DM: 'Volvo XC60'
+}
+const PLATES = Object.keys(VEHICLES)
+
+// Completed courses of the past weeks. The price is what the calculator gives
+// for the location (checked in demoData.test.js).
+export const DEMO_COURSES = [
+  { location: 'wydanie ul. Karmelicka 20, 31-128 Kraków', price: 50 },
+  { location: 'odbiór Balice 32-083', price: 60 },
+  { location: 'wydanie Salon Aurora OC', insurance: 'PZU', price: 50 },
+  { location: 'wydanie Tarnów 33-100', price: 90 },
+  { location: 'transfer serwis Nord', price: 30 },
+  { location: 'odbiór Katowice 40-001', price: 90 },
+  { location: 'wydanie Moto Plaza OC', insurance: 'WARTA', price: 55 },
+  { location: 'wydanie Niepołomice 32-005', price: 60 },
+  { location: 'odbiór Wrocław 50-001', oneWay: true, price: 225 },
+  { location: 'wydanie Zakopane 34-500', price: 105 },
+  { location: 'transfer komis Vistula', price: 40 },
+  { location: 'wydanie Bochnia 32-700 OC', insurance: 'TUW', price: 90 },
+  { location: 'odbiór Rzeszów 35-001', price: 120 }
+]
+
+const COMPLETED_COUNT = 64
+
+// Current user from sessionStorage if available, otherwise the default admin
 export function getDemoUser() {
   const stored = sessionStorage.getItem('demo_auth_user')
   if (stored) {
     return JSON.parse(stored)
   }
   return {
-    id: 'demo-admin-id',
+    id: ADMIN,
     email: 'admin@rentalapp.demo',
-    user_metadata: {
-      name: 'Anna Nowak',
-    },
+    user_metadata: { name: 'Anna Nowak' },
     aud: 'authenticated',
-    created_at: getRelativeDateTime(-30, 10),
+    created_at: getRelativeDateTime(-90, 10),
   }
 }
 
-// Initialize demo database in sessionStorage
-const DEMO_DATA_VERSION = 3
+function createProfiles() {
+  return [
+    { id: ADMIN, name: 'Anna Nowak', role: 'admin', created_at: getRelativeDateTime(-90, 10) },
+    { id: JAN, name: 'Jan Kowalski', role: 'user', created_at: getRelativeDateTime(-85, 14) },
+    { id: PIOTR, name: 'Piotr Lewandowski', role: 'user', created_at: getRelativeDateTime(-80, 9) },
+    { id: MARIA, name: 'Maria Wójcik', role: 'user', created_at: getRelativeDateTime(-75, 11) },
+    { id: TOMASZ, name: 'Tomasz Zieliński', role: 'user', created_at: getRelativeDateTime(-70, 16) },
+  ]
+}
+
+function createOrder(fields) {
+  return {
+    id: generateId(),
+    notes: '',
+    status: 'active',
+    insurance_company: null,
+    is_one_way: false,
+    is_assistance: false,
+    notify_whatsapp: true,
+    notify_push: true,
+    created_by: ADMIN,
+    created_at: minutesAgo(600),
+    ...fields,
+  }
+}
+
+function createAssignment(order, userId, fields) {
+  return {
+    id: generateId(),
+    order_id: order.id,
+    user_id: userId,
+    assigned_by: userId,
+    assigned_at: order.created_at,
+    unassigned_at: null,
+    unassigned_by: null,
+    ...fields,
+  }
+}
+
+function createHistory() {
+  const orders = []
+  const assignments = []
+  const kursy = []
+
+  for (let i = 0; i < COMPLETED_COUNT; i++) {
+    const course = DEMO_COURSES[i % DEMO_COURSES.length]
+    const day = -1 - i
+    const plate = PLATES[(i * 5) % PLATES.length]
+    const driver = DRIVERS[i % DRIVERS.length]
+    const order = createOrder({
+      plate,
+      date: getRelativeDate(day),
+      time: `${pad(8 + (i * 3) % 10)}:${i % 2 ? '30' : '00'}:00`,
+      location: course.location,
+      notes: i % 4 === 0 ? 'Dokumenty w schowku' : '',
+      status: 'completed',
+      insurance_company: course.insurance ?? null,
+      is_one_way: Boolean(course.oneWay),
+      created_at: getRelativeDateTime(day - 1, 12),
+    })
+    orders.push(order)
+    assignments.push(createAssignment(order, driver))
+    kursy.push({
+      id: generateId(),
+      user_id: driver,
+      wykonawca_id: driver,
+      order_id: order.id,
+      data: order.date,
+      nr_rej: plate,
+      marka: VEHICLES[plate],
+      adres: course.location,
+      kwota: course.price,
+      created_at: getRelativeDateTime(day, 20),
+    })
+  }
+
+  return { orders, assignments, kursy }
+}
+
+// Drivers have the days up to next week filled in. Jan stops at tomorrow, so there
+// are empty days to try out right after switching to his account.
+function createAvailability() {
+  const wholeDay = { is_full_day: true, is_unavailable: false, start_time: null, end_time: null }
+  const absent = { is_full_day: false, is_unavailable: true, start_time: null, end_time: null }
+  const hours = (from, to) => ({
+    is_full_day: false, is_unavailable: false, start_time: `${from}:00`, end_time: `${to}:00`
+  })
+  const pattern = [
+    [wholeDay], [hours('08:00', '16:00')], [hours('07:00', '11:00'), hours('15:00', '20:00')],
+    [absent], [hours('12:00', '20:00')], [wholeDay], [hours('09:00', '14:00')]
+  ]
+
+  const rows = []
+  DRIVERS.forEach((userId, driverIndex) => {
+    const lastDay = userId === JAN ? 1 : 7
+    for (let day = -7; day <= lastDay; day++) {
+      for (const slot of pattern[(day + 7 + driverIndex * 2) % pattern.length]) {
+        rows.push({
+          id: generateId(),
+          user_id: userId,
+          date: getRelativeDate(day),
+          created_at: getRelativeDateTime(-8, 10),
+          ...slot,
+        })
+      }
+    }
+  })
+  return rows
+}
+
+const DEMO_DATA_VERSION = 4
 
 export function initializeDemoDatabase() {
   const currentVersion = sessionStorage.getItem('demo_data_version')
@@ -52,415 +212,163 @@ export function initializeDemoDatabase() {
   }
 
   const today = getRelativeDate(0)
-  const yesterday = getRelativeDate(-1)
   const tomorrow = getRelativeDate(1)
   const dayAfterTomorrow = getRelativeDate(2)
   const nextWeek = getRelativeDate(7)
 
-  // === PROFILES (5 users) ===
-  const profiles = [
-    {
-      id: 'demo-admin-id',
-      name: 'Anna Nowak',
-      role: 'admin',
-      created_at: getRelativeDateTime(-30, 10),
-    },
-    {
-      id: 'demo-user-1',
-      name: 'Jan Kowalski',
-      role: 'user',
-      created_at: getRelativeDateTime(-25, 14),
-    },
-    {
-      id: 'demo-user-2',
-      name: 'Piotr Lewandowski',
-      role: 'user',
-      created_at: getRelativeDateTime(-20, 9),
-    },
-    {
-      id: 'demo-user-3',
-      name: 'Maria Wójcik',
-      role: 'user',
-      created_at: getRelativeDateTime(-15, 11),
-    },
-    {
-      id: 'demo-user-4',
-      name: 'Tomasz Zieliński',
-      role: 'user',
-      created_at: getRelativeDateTime(-10, 16),
-    },
+  // === ACTIVE AND DELETED ORDERS ===
+  const cityHandover = createOrder({
+    plate: 'KR101DM', date: today, time: '08:00:00',
+    location: 'wydanie ul. Karmelicka 20, 31-128 Kraków',
+    notes: 'Klient czeka przy wejściu, tel. 12 000 00 01',
+    created_at: minutesAgo(1500),
+  })
+  const ocHandover = createOrder({
+    plate: 'KR214DM', date: today, time: '10:30:00',
+    location: 'wydanie Salon Aurora OC',
+    notes: 'Poinformować klienta, że PZU będzie dzwonić z ankietą',
+    insurance_company: 'PZU',
+    created_at: minutesAgo(1400),
+  })
+  const assistance = createOrder({
+    plate: 'KR327DM', date: today, time: '14:00:00',
+    location: 'wydanie Tarnów 33-100',
+    notes: 'Auto po kolizji, kontakt do klientki: 12 000 00 02',
+    is_assistance: true,
+    created_at: minutesAgo(1300),
+  })
+  const serviceTransfer = createOrder({
+    plate: 'KR438DM', date: tomorrow, time: '09:00:00',
+    location: 'transfer serwis Nord',
+    created_at: minutesAgo(1200),
+  })
+  const longTrip = createOrder({
+    plate: 'WA120DM', date: tomorrow, time: '15:30:00',
+    location: 'odbiór Wrocław 50-001',
+    notes: 'Kluczyki w recepcji hotelu',
+    is_one_way: true,
+    created_at: minutesAgo(1100),
+  })
+  const airport = createOrder({
+    plate: 'KR549DM', date: dayAfterTomorrow, time: '11:00:00',
+    location: 'odbiór Balice 32-083',
+    created_at: minutesAgo(180),
+  })
+  const partnerPickup = createOrder({
+    plate: 'WA231DM', date: nextWeek, time: '08:30:00',
+    location: 'odbiór Moto Plaza OC',
+    insurance_company: 'WARTA',
+    created_at: minutesAgo(25),
+  })
+  const activeOrders = [
+    cityHandover, ocHandover, assistance, serviceTransfer, longTrip, airport, partnerPickup
+  ]
+  const deletedOrders = [
+    createOrder({
+      plate: 'KR655DM', date: today, time: '12:00:00', location: 'wydanie Bochnia 32-700',
+      notes: 'Anulowane przez klienta', status: 'deleted', created_at: minutesAgo(2000),
+    }),
+    createOrder({
+      plate: 'KR762DM', date: getRelativeDate(-2), time: '15:00:00', location: 'odbiór Balice 32-083',
+      notes: 'Duplikat zlecenia', status: 'deleted', created_at: getRelativeDateTime(-3, 13),
+    }),
   ]
 
-  // === ORDERS (~15 orders with mixed statuses) ===
-  const creators = ['demo-admin-id', 'demo-user-1', 'demo-user-2', 'demo-user-3', 'demo-user-4']
-  const orders = [
-    // Active - Today
-    {
-      id: generateId(),
-      plate: 'WA12345',
-      date: today,
-      time: '08:00',
-      location: 'Warszawa, ul. Marszałkowska 1',
-      notes: 'Klient czeka na hali odlotów',
-      status: 'active',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[0],
-      created_at: getRelativeDateTime(0, 7),
-    },
-    {
-      id: generateId(),
-      plate: 'KR67890',
-      date: today,
-      time: '10:30',
-      location: 'Kraków, ul. Floriańska 5',
-      notes: '',
-      status: 'active',
-      insurance_company: 'PZU',
-      is_one_way: false,
-      created_by: creators[1],
-      created_at: getRelativeDateTime(0, 6),
-    },
-    {
-      id: generateId(),
-      plate: 'PO11223',
-      date: today,
-      time: '14:00',
-      location: 'Poznań, Stary Browar',
-      notes: 'Dostawa kluczy w recepcji',
-      status: 'active',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[2],
-      created_at: getRelativeDateTime(0, 5),
-    },
-    // Active - Tomorrow
-    {
-      id: generateId(),
-      plate: 'GD44556',
-      date: tomorrow,
-      time: '09:00',
-      location: 'Gdańsk, Airport',
-      notes: '',
-      status: 'active',
-      insurance_company: 'WARTA',
-      is_one_way: false,
-      created_by: creators[0],
-      created_at: getRelativeDateTime(0, 4),
-    },
-    {
-      id: generateId(),
-      plate: 'LD77889',
-      date: tomorrow,
-      time: '15:30',
-      location: 'Łódź, Manufaktura',
-      notes: 'Kontakt: 600-123-456',
-      status: 'active',
-      insurance_company: null,
-      is_one_way: true,
-      created_by: creators[3],
-      created_at: getRelativeDateTime(0, 3),
-    },
-    // Active - Day after tomorrow
-    {
-      id: generateId(),
-      plate: 'SZ99001',
-      date: dayAfterTomorrow,
-      time: '11:00',
-      location: 'Szczecin, Galeria Kaskada',
-      notes: '',
-      status: 'active',
-      insurance_company: 'ALLIANZ',
-      is_one_way: false,
-      created_by: creators[4],
-      created_at: getRelativeDateTime(0, 2),
-    },
-    // Active - Next week
-    {
-      id: generateId(),
-      plate: 'BY22334',
-      date: nextWeek,
-      time: '08:30',
-      location: 'Bydgoszcz, dworzec PKP',
-      notes: 'Wczesny poranek',
-      status: 'active',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[1],
-      created_at: getRelativeDateTime(-1, 20),
-    },
-    // Completed - Yesterday
-    {
-      id: generateId(),
-      plate: 'KT55667',
-      date: yesterday,
-      time: '07:00',
-      location: 'Katowice, Silesia City Center',
-      notes: 'Zlecenie zrealizowane',
-      status: 'completed',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[0],
-      created_at: getRelativeDateTime(-1, 6),
-    },
-    {
-      id: generateId(),
-      plate: 'OP88990',
-      date: yesterday,
-      time: '16:00',
-      location: 'Opole, Solaris Center',
-      notes: '',
-      status: 'completed',
-      insurance_company: 'VIG',
-      is_one_way: false,
-      created_by: creators[2],
-      created_at: getRelativeDateTime(-2, 14),
-    },
-    // Completed - Earlier
-    {
-      id: generateId(),
-      plate: 'WR33445',
-      date: getRelativeDate(-3),
-      time: '12:00',
-      location: 'Wrocław, Sky Tower',
-      notes: 'Klient bardzo zadowolony',
-      status: 'completed',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[3],
-      created_at: getRelativeDateTime(-3, 10),
-    },
-    {
-      id: generateId(),
-      plate: 'LO66778',
-      date: getRelativeDate(-4),
-      time: '09:30',
-      location: 'Lublin, Lubicz',
-      notes: '',
-      status: 'completed',
-      insurance_company: 'TUW',
-      is_one_way: false,
-      created_by: creators[4],
-      created_at: getRelativeDateTime(-4, 8),
-    },
-    {
-      id: generateId(),
-      plate: 'ZR00112',
-      date: getRelativeDate(-5),
-      time: '13:00',
-      location: 'Zielona Góra, Focus Mall',
-      notes: 'Dokumenty w bagażniku',
-      status: 'completed',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[0],
-      created_at: getRelativeDateTime(-5, 11),
-    },
-    // Deleted (soft delete)
-    {
-      id: generateId(),
-      plate: 'GD44556',
-      date: today,
-      time: '08:00',
-      location: 'Gdańsk - anulowane',
-      notes: 'Anulowane przez klienta',
-      status: 'deleted',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[0],
-      created_at: getRelativeDateTime(-1, 7),
-    },
-    {
-      id: generateId(),
-      plate: 'PO99887',
-      date: getRelativeDate(-2),
-      time: '15:00',
-      location: 'Poznań - duplikat',
-      notes: 'Duplikat zlecenia',
-      status: 'deleted',
-      insurance_company: null,
-      is_one_way: false,
-      created_by: creators[1],
-      created_at: getRelativeDateTime(-2, 13),
-    },
+  const history = createHistory()
+
+  // === ASSIGNMENTS (airport and partnerPickup stay free) ===
+  const byAdmin = { assigned_by: ADMIN }
+  const assignments = [
+    createAssignment(cityHandover, JAN, { assigned_at: minutesAgo(1450) }),
+    createAssignment(cityHandover, PIOTR, { ...byAdmin, assigned_at: minutesAgo(1440) }),
+    createAssignment(cityHandover, TOMASZ, {
+      assigned_at: minutesAgo(1480), unassigned_at: minutesAgo(1455), unassigned_by: ADMIN
+    }),
+    createAssignment(ocHandover, ADMIN, { assigned_at: minutesAgo(1390) }),
+    createAssignment(assistance, MARIA, { assigned_at: minutesAgo(1250) }),
+    createAssignment(serviceTransfer, JAN, { ...byAdmin, assigned_at: minutesAgo(1150) }),
+    createAssignment(longTrip, TOMASZ, { assigned_at: minutesAgo(1000) }),
+    ...history.assignments,
   ]
 
-  // === ORDER ASSIGNMENTS (~20 assignments) ===
-  const orderAssignments = []
-  const activeOrders = orders.filter(o => o.status === 'active')
-
-  // Assign demo admin to first 2 orders (so user can see "Wypisz się" button)
-  activeOrders.slice(0, 2).forEach((order, idx) => {
-    orderAssignments.push({
-      id: generateId(),
-      order_id: order.id,
-      user_id: 'demo-admin-id',
-      assigned_by: 'demo-admin-id',  // who made the assignment
-      assigned_at: getRelativeDateTime(0, 6 - idx),
-      unassigned_at: null,
-      unassigned_by: null,
-    })
-  })
-
-  // Assign other users to remaining active orders
-  activeOrders.slice(2, 6).forEach((order, idx) => {
-    const userId = `demo-user-${(idx % 4) + 1}`
-    orderAssignments.push({
-      id: generateId(),
-      order_id: order.id,
-      user_id: userId,
-      assigned_by: userId,  // self-assigned
-      assigned_at: getRelativeDateTime(0, 6 - idx),
-      unassigned_at: null,
-      unassigned_by: null,
-    })
-  })
-
-  // Multiple assignments for some orders
-  activeOrders[0]?.id && orderAssignments.push(
-    {
-      id: generateId(),
-      order_id: activeOrders[0].id,
-      user_id: 'demo-user-1',
-      assigned_by: 'demo-admin-id',
-      assigned_at: getRelativeDateTime(0, 7),
-      unassigned_at: null,
-      unassigned_by: null,
-    },
-    {
-      id: generateId(),
-      order_id: activeOrders[0].id,
-      user_id: 'demo-user-2',
-      assigned_by: 'demo-admin-id',
-      assigned_at: getRelativeDateTime(0, 5),
-      unassigned_at: null,
-      unassigned_by: null,
-    }
-  )
-
-  // Historical assignments (unassigned)
-  orderAssignments.push(
-    {
-      id: generateId(),
-      order_id: activeOrders[2]?.id || activeOrders[0]?.id || orders[0].id,
-      user_id: 'demo-user-3',
-      assigned_by: 'demo-user-3',
-      assigned_at: getRelativeDateTime(-1, 10),
-      unassigned_at: getRelativeDateTime(0, 9),
-      unassigned_by: 'demo-admin-id',
-    }
-  )
-
-  // === DYSPOZYJNOSC (availability slots for current week) ===
-  const dyspozycyjnosc = []
-  const weekDays = [0, 1, 2, 3, 4, 5, 6] // Next 7 days
-  const users = ['demo-user-1', 'demo-user-2', 'demo-user-3', 'demo-user-4']
-
-  weekDays.forEach((dayOffset, idx) => {
-    users.forEach(userId => {
-      // Random availability: true for most days, false for some
-      const isAvailable = Math.random() > 0.2
-      dyspozycyjnosc.push({
-        id: generateId(),
-        user_id: userId,
-        date: getRelativeDate(dayOffset),
-        available: isAvailable,
-        created_at: getRelativeDateTime(-7 - idx, 10),
-      })
-    })
-  })
-
-  // === KURSY (completed courses) ===
-  const kursy = [
-    {
-      id: generateId(),
-      user_id: 'demo-user-1',
-      order_id: orders[8]?.id || activeOrders[0]?.id,
-      data: getRelativeDate(-3),
-      nr_rej: 'WR33445',
-      marka: 'Toyota',
-      adres: 'Wrocław, Sky Tower',
-      kwota: '150.00',
-      created_at: getRelativeDateTime(-3, 14),
-    },
-    {
-      id: generateId(),
-      user_id: 'demo-user-2',
-      order_id: orders[9]?.id || activeOrders[1]?.id,
-      data: getRelativeDate(-4),
-      nr_rej: 'OP88990',
-      marka: 'Volkswagen',
-      adres: 'Opole, Solaris Center',
-      kwota: '120.00',
-      created_at: getRelativeDateTime(-4, 17),
-    },
-    {
-      id: generateId(),
-      user_id: 'demo-user-3',
-      order_id: orders[10]?.id || activeOrders[0]?.id,
-      data: getRelativeDate(-5),
-      nr_rej: 'LO66778',
-      marka: 'BMW',
-      adres: 'Lublin, Lubicz',
-      kwota: '180.00',
-      created_at: getRelativeDateTime(-5, 15),
-    },
-  ]
-
-  // === ORDER EDITS (edit history) ===
+  // === ORDER EDITS ===
   const orderEdits = [
     {
-      id: generateId(),
-      order_id: activeOrders[0]?.id || orders[0].id,
-      edited_by: 'demo-admin-id',
-      edited_at: getRelativeDateTime(0, 8),
-      changes: { time: ['07:00', '08:00'], notes: ['', 'Klient czeka na hali odlotów'] },
+      id: generateId(), order_id: serviceTransfer.id, edited_by: ADMIN, edited_at: minutesAgo(90),
+      changes: { time: ['08:00:00', '09:00:00'] },
     },
     {
-      id: generateId(),
-      order_id: activeOrders[1]?.id || orders[1].id,
-      edited_by: 'demo-user-1',
-      edited_at: getRelativeDateTime(0, 9),
-      changes: { location: ['Kraków, centrum', 'Kraków, ul. Floriańska 5'] },
+      id: generateId(), order_id: cityHandover.id, edited_by: ADMIN, edited_at: minutesAgo(1460),
+      changes: { location: ['wydanie Kraków', cityHandover.location] },
     },
     {
-      id: generateId(),
-      order_id: activeOrders[2]?.id || orders[2].id,
-      edited_by: 'demo-admin-id',
-      edited_at: getRelativeDateTime(-1, 16),
-      changes: { insurance_company: [null, 'PZU'] },
+      id: generateId(), order_id: assistance.id, edited_by: MARIA, edited_at: minutesAgo(1200),
+      changes: { notes: ['', assistance.notes] },
     },
   ]
 
-  // === FEEDBACK ===
+  // === REQUESTS WAITING FOR THE ADMIN ===
+  const transferRequest = {
+    id: generateId(), order_id: assistance.id, requester_id: MARIA, type: 'transfer',
+    target_user_id: PIOTR, reason: 'Wizyta u lekarza o tej godzinie', status: 'pending',
+    resolved_by: null, resolved_at: null, created_at: minutesAgo(40),
+  }
+  const unlockRequest = {
+    id: generateId(), user_id: TOMASZ, date: dayAfterTomorrow, reason: 'Zmiana planu zajęć',
+    status: 'pending', resolved_by: null, resolved_at: null, created_at: minutesAgo(12),
+  }
+
+  // === NOTIFICATIONS ===
+  const notification = (userId, type, actorId, createdAt, payload, orderId = null, readAt = null) => ({
+    id: generateId(), user_id: userId, type, order_id: orderId, actor_id: actorId,
+    payload, read_at: readAt, created_at: createdAt,
+  })
+  const orderCreated = order => DRIVERS.map(userId => notification(
+    userId, 'order_created', ADMIN, order.created_at,
+    { plate: order.plate, date: order.date, time: order.time.slice(0, 5), location: order.location },
+    order.id
+  ))
+  const notifications = [
+    notification(ADMIN, 'unlock_request_new', TOMASZ, unlockRequest.created_at, {
+      request_id: unlockRequest.id, date: unlockRequest.date,
+      requester_name: 'Tomasz Zieliński', reason: unlockRequest.reason,
+    }),
+    notification(ADMIN, 'request_new', MARIA, transferRequest.created_at, {
+      request_id: transferRequest.id, request_type: 'transfer', plate: assistance.plate,
+      date: assistance.date, time: '14:00', requester_name: 'Maria Wójcik',
+      target_name: 'Piotr Lewandowski', reason: transferRequest.reason,
+    }, assistance.id),
+    ...orderCreated(partnerPickup),
+    ...orderCreated(airport),
+    notification(JAN, 'order_edited', ADMIN, minutesAgo(90), {
+      plate: serviceTransfer.plate, changes: orderEdits[0].changes, notes_changed: false,
+    }, serviceTransfer.id),
+  ]
+
   const feedback = [
     {
-      id: generateId(),
-      user_id: 'demo-user-1',
-      message: 'Aplikacja działa świetnie! Proponuję dodać powiadomienia push.',
-      created_at: getRelativeDateTime(-2, 12),
+      id: generateId(), user_id: JAN, created_at: getRelativeDateTime(-2, 12),
+      message: 'Prośba o przekazanie zlecenia działa świetnie, nie trzeba już dzwonić.',
     },
     {
-      id: generateId(),
-      user_id: 'demo-user-2',
+      id: generateId(), user_id: PIOTR, created_at: getRelativeDateTime(-5, 9),
       message: 'Filtrowanie po dacie bardzo pomocne.',
-      created_at: getRelativeDateTime(-5, 9),
     },
   ]
 
-  // === PUSH SUBSCRIPTIONS (empty - push disabled in demo) ===
-  const pushSubscriptions = []
-
-  // Store all data in sessionStorage
   const tables = {
-    profiles,
-    orders,
-    assignments: orderAssignments,
-    dyspozycyjnosc,
-    kursy,
+    profiles: createProfiles(),
+    vehicles: Object.entries(VEHICLES).map(([plate, model]) => ({ id: plate, plate, model })),
+    orders: [...activeOrders, ...deletedOrders, ...history.orders],
+    assignments,
     order_edits: orderEdits,
+    kursy: history.kursy,
+    availability: createAvailability(),
+    availability_unlock_requests: [unlockRequest],
+    assignment_requests: [transferRequest],
+    notifications,
     feedback,
-    push_subscriptions: pushSubscriptions,
+    push_subscriptions: [],
   }
 
   Object.entries(tables).forEach(([tableName, data]) => {
