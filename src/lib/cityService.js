@@ -3,6 +3,9 @@
  */
 
 let citiesCache = null
+// Display name for every normalised city key, filled together with citiesCache
+let cityNames = new Map()
+let loadingPromise = null
 
 /**
  * Ładuje bazę miejscowości z pliku CSV
@@ -13,41 +16,66 @@ export async function loadCities() {
     return citiesCache
   }
 
-  try {
-    const response = await fetch('/cities.csv')
-    if (!response.ok) {
-      console.warn('Nie udało się załadować cities.csv')
-      citiesCache = new Map()
-      return citiesCache
-    }
+  // Jedno pobranie dla równoległych wywołań
+  if (loadingPromise) {
+    return loadingPromise
+  }
 
-    const text = await response.text()
-    const lines = text.trim().split('\n')
-    const cities = new Map()
+  loadingPromise = (async () => {
+    try {
+      const response = await fetch('/cities.csv')
+      if (!response.ok) {
+        throw new Error(`HTTP ${response.status}`)
+      }
 
-    // Pomiń nagłówek
-    for (let i = 1; i < lines.length; i++) {
-      const line = lines[i].trim()
-      if (!line) continue
+      const text = await response.text()
+      const lines = text.trim().split('\n')
+      const cities = new Map()
+      const names = new Map()
 
-      const [miasto, dystans] = line.split(',')
-      if (miasto && dystans) {
-        // Normalizuj nazwę miasta (małe litery, bez polskich znaków)
-        const normalizedName = normalizeCity(miasto.trim())
-        const distanceKm = parseInt(dystans.trim(), 10)
-        if (!isNaN(distanceKm)) {
-          cities.set(normalizedName, distanceKm)
+      // Pomiń nagłówek
+      for (let i = 1; i < lines.length; i++) {
+        const line = lines[i].trim()
+        if (!line) continue
+
+        const [miasto, dystans] = line.split(',')
+        if (miasto && dystans) {
+          // Normalizuj nazwę miasta (małe litery, bez polskich znaków)
+          const normalizedName = normalizeCity(miasto.trim())
+          const distanceKm = parseInt(dystans.trim(), 10)
+          if (!isNaN(distanceKm)) {
+            cities.set(normalizedName, distanceKm)
+            names.set(normalizedName, miasto.trim())
+          }
         }
       }
-    }
 
-    citiesCache = cities
-    return citiesCache
-  } catch (error) {
-    console.error('Błąd ładowania cities.csv:', error)
-    citiesCache = new Map()
-    return citiesCache
-  }
+      // Pustej listy nie zapamiętujemy (uszkodzony plik), żeby kolejne wyszukanie spróbowało ponownie
+      if (cities.size > 0) {
+        citiesCache = cities
+        cityNames = names
+      }
+      return cities
+    } catch (error) {
+      // Porażki nie zapamiętujemy: wcześniej jedno nieudane pobranie oznaczało
+      // cenę domyślną dla wszystkich kursów do przeładowania aplikacji
+      console.error('Błąd ładowania cities.csv:', error)
+      return new Map()
+    } finally {
+      loadingPromise = null
+    }
+  })()
+
+  return loadingPromise
+}
+
+/**
+ * Czyści cache listy miast
+ */
+export function clearCitiesCache() {
+  citiesCache = null
+  cityNames = new Map()
+  loadingPromise = null
 }
 
 /**
@@ -72,6 +100,17 @@ function normalizeCity(city) {
     .trim()
 }
 
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Word-boundary match — nazwa miasta jako osobne słowo (lub fraza),
+// dzięki czemu "wroclawska" nie matchuje "wroclaw".
+function matchesAsWord(text, city) {
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(city)}([^\\p{L}\\p{N}]|$)`, 'iu')
+  return re.test(text)
+}
+
 /**
  * Szuka dystansu dla podanej miejscowości
  * @param {string} cityName - nazwa miasta
@@ -86,9 +125,9 @@ export async function findCityDistance(cityName) {
     return cities.get(normalized)
   }
 
-  // Szukaj częściowego dopasowania
+  // Częściowe dopasowanie tylko gdy nazwa miasta występuje jako osobne słowo
   for (const [city, distance] of cities) {
-    if (normalized.includes(city) || city.includes(normalized)) {
+    if (matchesAsWord(normalized, city) || matchesAsWord(city, normalized)) {
       return distance
     }
   }
@@ -99,23 +138,24 @@ export async function findCityDistance(cityName) {
 /**
  * Wykrywa miasto w stringu lokalizacji i zwraca jego dystans
  * @param {string} locationString - string lokalizacji np. "wydanie Warszawa ul. Puławska"
- * @returns {Promise<{city: string|null, distanceKm: number|null}>}
+ * @returns {Promise<{city: string|null, cityName: string|null, distanceKm: number|null}>} - city to klucz po normalizacji, cityName to nazwa do wyświetlenia
  */
 export async function detectCityInLocation(locationString) {
   if (!locationString) {
-    return { city: null, distanceKm: null }
+    return { city: null, cityName: null, distanceKm: null }
   }
 
   const cities = await loadCities()
   const normalizedLocation = normalizeCity(locationString)
 
-  // Szukaj najdłuższego dopasowania (preferuj "Bielsko-Biała" nad "Biała")
+  // Szukaj najdłuższego dopasowania (preferuj "Bielsko-Biała" nad "Biała"),
+  // wymagając granicy słowa po obu stronach (żeby "Wrocławska" nie matchowała "Wrocław").
   let bestMatch = null
   let bestDistance = null
   let bestLength = 0
 
   for (const [city, distance] of cities) {
-    if (normalizedLocation.includes(city) && city.length > bestLength) {
+    if (city.length > bestLength && matchesAsWord(normalizedLocation, city)) {
       bestMatch = city
       bestDistance = distance
       bestLength = city.length
@@ -124,6 +164,7 @@ export async function detectCityInLocation(locationString) {
 
   return {
     city: bestMatch,
+    cityName: bestMatch ? cityNames.get(bestMatch) || bestMatch : null,
     distanceKm: bestDistance
   }
 }

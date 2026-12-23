@@ -583,6 +583,28 @@ button.btn-primary {
   font-size: 1.1rem;
 }
 
+/* Doładowanie starszych zakończonych zleceń (paginacja po 50) */
+.load-more-row {
+  display: flex;
+  justify-content: center;
+  padding: 1rem 0 2rem;
+}
+
+.btn-load-more {
+  background-color: var(--bg-card);
+  color: var(--primary-color);
+  border: 1px solid var(--primary-color);
+  padding: 0.6rem 1.5rem;
+  border-radius: 6px;
+  font-size: 0.95rem;
+  font-weight: 600;
+}
+
+.load-more-info {
+  color: var(--gray-500);
+  font-size: 0.85rem;
+}
+
 /* Order Card - border-left jako status indicator */
 .order-card {
   background: var(--bg-card);
@@ -793,6 +815,22 @@ button.btn-primary {
   background: var(--gray-300);
 }
 
+@media (max-width: 639px) {
+  .btn-notes-info {
+    display: none;
+  }
+}
+
+.modal-order-notes {
+  font-size: 0.85rem;
+  color: var(--text-secondary);
+  margin: 0.75rem 0 0;
+  padding: 0.75rem 0;
+  border-top: 1px solid var(--gray-200);
+  border-bottom: 1px solid var(--gray-200);
+  word-break: break-word;
+}
+
 .notes-popup {
   margin-top: 0.25rem;
   padding: 0.5rem 0.75rem;
@@ -818,6 +856,31 @@ button.btn-primary {
 .order-actions button {
   min-height: 36px;
   height: 36px;
+}
+
+/* Duplicate - deliberately quiet: outline only, gains color on hover/focus */
+button.btn-duplicate {
+  background-color: transparent;
+  color: var(--gray-500);
+  border: 1px solid var(--gray-300);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.btn-duplicate:hover:not(:disabled) {
+    color: var(--primary-color);
+    border-color: var(--primary-color);
+    background-color: color-mix(in oklch, var(--primary-color) 8%, transparent);
+    opacity: 1;
+  }
+}
+
+button.btn-duplicate:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+button.btn-duplicate:active:not(:disabled) {
+  background-color: color-mix(in oklch, var(--primary-color) 16%, transparent);
 }
 
 .order-card {
@@ -1188,6 +1251,254 @@ button.btn-primary {
   padding: 0;
 }
 
+/* Notification center (bell) */
+/* The wrapper stays static so the panel anchors to the sticky .app-header:
+   full-width minus a gutter on phones, a fixed column on wide screens, no breakpoint. */
+.notif-wrapper {
+  position: static;
+}
+
+.app-header .notif-trigger {
+  position: relative;
+}
+
+.notif-badge {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-end: 2px;
+  min-inline-size: 18px;
+  block-size: 18px;
+  padding-inline: 4px;
+  border-radius: 9px;
+  background: var(--danger-color);
+  color: white;
+  font-size: 0.7rem;
+  font-weight: 700;
+  line-height: 18px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  box-shadow: 0 0 0 2px var(--bg-card);
+}
+
+.notif-panel {
+  position: absolute;
+  inset-block-start: 100%;
+  inset-inline-end: 0.5rem;
+  inline-size: min(24rem, 100% - 1rem);
+  max-block-size: min(70dvh, 32rem);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-card);
+  border: 1px solid var(--gray-200);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px color-mix(in oklch, black 18%, transparent);
+  z-index: 200;
+  overflow: clip;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .notif-panel {
+    animation: menuFadeIn 0.15s ease-out;
+  }
+}
+
+.notif-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-block: 0.6rem;
+  padding-inline: 0.85rem 0.5rem;
+  border-block-end: 1px solid var(--gray-200);
+}
+
+.notif-heading {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: var(--gray-900);
+}
+
+.notif-panel .notif-mark-all {
+  min-block-size: 32px;
+  min-inline-size: 0;
+  padding-block: 0;
+  padding-inline: 0.5rem;
+  background: transparent;
+  color: var(--primary-color);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.notif-empty {
+  padding: 1.25rem 0.85rem;
+  color: var(--gray-500);
+  font-size: 0.9rem;
+}
+
+.notif-list {
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notif-item {
+  --notif-accent: var(--gray-400);
+  position: relative;
+  border-block-end: 1px solid var(--gray-100);
+}
+
+.notif-item:last-child {
+  border-block-end: none;
+}
+
+.notif-item[data-tone="new"] { --notif-accent: var(--primary-color); }
+.notif-item[data-tone="edit"] { --notif-accent: var(--warning-color); }
+.notif-item[data-tone="request"] { --notif-accent: var(--primary-color); }
+.notif-item[data-tone="approved"] { --notif-accent: var(--success-color); }
+.notif-item[data-tone="rejected"] { --notif-accent: var(--danger-color); }
+
+/* Unread: a tinted row and an accent stripe on the leading edge */
+.notif-item[data-unread] {
+  background: color-mix(in oklch, var(--primary-color) 6%, var(--bg-card));
+  box-shadow: inset 3px 0 0 var(--notif-accent);
+}
+
+.notif-panel .notif-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6rem;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-block: 0.6rem;
+  padding-inline: 0.85rem;
+  background: transparent;
+  color: var(--gray-900);
+  border-radius: 0;
+  text-align: start;
+  font-size: 0.9rem;
+  font-weight: 400;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .notif-panel .notif-row:hover:not(:disabled) {
+    background: color-mix(in oklch, var(--gray-500) 8%, transparent);
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.notif-panel .notif-row:active:not(:disabled) {
+  background: color-mix(in oklch, var(--gray-500) 14%, transparent);
+}
+
+.notif-panel .notif-row:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: -2px;
+}
+
+.notif-icon {
+  flex-shrink: 0;
+  inline-size: 1.5rem;
+  block-size: 1.5rem;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: color-mix(in oklch, var(--notif-accent) 16%, transparent);
+  color: var(--notif-accent);
+  font-weight: 700;
+  font-size: 0.85rem;
+  line-height: 1;
+}
+
+.notif-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-inline-size: 0;
+}
+
+.notif-title {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.notif-detail {
+  color: var(--gray-700);
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+.notif-meta {
+  color: var(--gray-500);
+  font-size: 0.75rem;
+}
+
+.notif-actions {
+  display: flex;
+  gap: 0.4rem;
+  padding-block-end: 0.6rem;
+  padding-inline: calc(0.85rem + 1.5rem + 0.6rem) 0.85rem;
+}
+
+/* .app-header button padding would otherwise win over .btn-compact */
+.notif-actions .btn-compact {
+  padding-block: 0;
+  padding-inline: 0.75rem;
+}
+
+.notif-status {
+  display: block;
+  padding-block-end: 0.6rem;
+  padding-inline-start: calc(0.85rem + 1.5rem + 0.6rem);
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--success-color);
+}
+
+.notif-status[data-status="rejected"] {
+  color: var(--gray-500);
+}
+
+/* Driver request: unassign / transfer */
+.request-intro {
+  color: var(--gray-700);
+  margin-block-end: 1rem;
+}
+
+.request-options {
+  border: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-block-end: 1rem;
+}
+
+.request-option {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-block-size: 44px;
+  padding-inline: 0.75rem;
+  border: 1px solid var(--gray-200);
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.request-option:has(input:checked) {
+  border-color: var(--primary-color);
+  background: color-mix(in oklch, var(--primary-color) 8%, var(--bg-card));
+}
+
+.request-option:has(input:disabled) {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.request-option:has(input:focus-visible) {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
 /* Header Menu Dropdown */
 .header-menu-wrapper {
   position: relative;
@@ -1363,7 +1674,7 @@ button.btn-primary {
 .assignment-history li {
   position: relative;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   flex-wrap: wrap;
   gap: 0.15rem 0.5rem;
   padding: 0.35rem 2rem 0.35rem 0.5rem;
@@ -1389,11 +1700,12 @@ button.btn-primary {
   font-size: 0.72rem;
   color: var(--gray-600);
   font-family: monospace;
-  width: 100%;
+  white-space: nowrap;
+  margin-left: auto;
 }
 
 .first-badge {
-  display: none; /* Ukryj na mobile */
+  display: none;
   padding: 0.25rem 0.5rem;
   background: var(--primary-color);
   color: white;
@@ -1428,9 +1740,11 @@ button.btn-primary {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   width: 1.4rem;
   height: 1.4rem;
   padding: 0;
+  margin-left: 0.5rem;
   border: none;
   border-radius: 50%;
   background: transparent;
@@ -1524,8 +1838,7 @@ button.btn-primary {
   color: var(--text-secondary);
   text-align: center;
   margin: 12px 0 0 0;
-  padding-top: 10px;
-  border-top: 1px solid var(--border-color);
+  padding-top: 0;
   opacity: 0.7;
 }
 
@@ -1815,11 +2128,157 @@ button.btn-primary {
     transform: none;
   }
 
-  /* Pokaż badge "Pierwszy" tylko na desktop */
+}
+
+@media (min-width: 420px) {
   .first-badge {
     display: inline-block;
   }
+}
 
+/* Side Panel (desktop only) */
+@media (min-width: 640px) {
+  .btn-history-icon {
+    display: none !important;
+  }
+
+  .assignment-history-section {
+    display: none !important;
+  }
+}
+
+.side-panel-overlay {
+  display: none;
+}
+
+@media (min-width: 640px) {
+  .side-panel-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.3);
+    z-index: 200;
+  }
+
+  .side-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 400px;
+    height: 100vh;
+    background: var(--bg-card);
+    box-shadow: -4px 0 20px rgba(0, 0, 0, 0.15);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(0);
+    animation: slideInRight 0.25s ease-out;
+    z-index: 201;
+  }
+
+  @keyframes slideInRight {
+    from { transform: translateX(100%); }
+    to { transform: translateX(0); }
+  }
+
+  .side-panel-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 1rem 1.25rem;
+    border-bottom: 1px solid var(--gray-200);
+    flex-shrink: 0;
+  }
+
+  .side-panel-title {
+    font-size: 1.1rem;
+    font-weight: 600;
+    color: var(--gray-900);
+    line-height: 1.4;
+  }
+
+  .side-panel-subtitle {
+    font-size: 0.95rem;
+    font-weight: 400;
+    color: var(--gray-500);
+  }
+
+  .side-panel-close {
+    background: none;
+    border: none;
+    font-size: 1.25rem;
+    color: var(--gray-500);
+    cursor: pointer;
+    padding: 0.25rem;
+    line-height: 1;
+  }
+
+  .side-panel-close:hover {
+    color: var(--gray-900);
+  }
+
+  .side-panel-body {
+    flex: 1;
+    overflow-y: auto;
+    padding: 1rem 1.25rem;
+  }
+
+  .side-panel-notes h4 {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--gray-500);
+    margin: 0 0 0.35rem;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+
+  .side-panel-notes p {
+    font-size: 0.9rem;
+    color: var(--gray-700);
+    font-style: italic;
+    line-height: 1.5;
+    margin: 0;
+    padding-bottom: 0.75rem;
+    border-bottom: 1px solid var(--gray-200);
+  }
+
+  .side-panel-history {
+    margin-top: 0.75rem;
+  }
+
+  .side-panel-history-toggle {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    background: var(--gray-100);
+    border: 1px solid var(--gray-200);
+    border-radius: 6px;
+    font-size: 0.9rem;
+    font-weight: 500;
+    color: var(--gray-700);
+    cursor: pointer;
+  }
+
+  .side-panel-history-toggle:hover {
+    background: var(--gray-200);
+  }
+
+  .side-panel-chevron {
+    margin-left: auto;
+    font-size: 0.7rem;
+    color: var(--gray-500);
+  }
+
+  .side-panel-footer {
+    flex-shrink: 0;
+    padding: 0.75rem 1.25rem;
+    border-top: 1px solid var(--gray-200);
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    text-align: center;
+    opacity: 0.7;
+  }
 }
 
 /* Edit History */
@@ -1926,10 +2385,45 @@ button.btn-primary {
   transition: all 0.2s;
 }
 
-.avail-day-card:hover {
+.avail-day-card:hover:not(:disabled) {
   border-color: var(--primary-color);
   background: rgba(37, 99, 235, 0.04);
   transform: none;
+}
+
+/* Saved days stay fully legible: they are locked, not unavailable.
+   A locked day that can still be unlocked stays clickable (unlock request). */
+.avail-day-card.is-locked {
+  position: relative;
+}
+
+.avail-day-card:disabled {
+  opacity: 1;
+  cursor: default;
+}
+
+.avail-day-pending {
+  font-size: 0.6rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  padding: 0 0.3rem;
+  border-radius: 999px;
+  color: var(--gray-800);
+  background: color-mix(in oklch, var(--warning-color) 30%, var(--bg-card));
+}
+
+.avail-unlock-intro {
+  margin-block: 0 0.75rem;
+  font-size: 0.9rem;
+  color: var(--gray-700);
+}
+
+.avail-day-lock {
+  position: absolute;
+  inset-block-start: 0.25rem;
+  inset-inline-end: 0.25rem;
+  color: var(--gray-500);
 }
 
 .avail-day-card.has-slots {
@@ -2067,6 +2561,34 @@ button.btn-primary {
   display: flex;
   gap: 0.5rem;
   justify-content: flex-end;
+}
+
+.avail-lock-note {
+  margin-block: 0 1rem;
+  font-size: 0.8rem;
+  color: var(--gray-500);
+}
+
+/* Irreversible save confirmation */
+.avail-save-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  background: color-mix(in oklch, var(--warning-color) 12%, var(--bg-card));
+  border-inline-start: 3px solid var(--warning-color);
+  border-radius: 6px;
+  color: var(--gray-800);
+  font-size: 0.9rem;
+}
+
+.avail-save-confirm p {
+  margin: 0;
+}
+
+.avail-save-confirm-summary {
+  font-size: 1.05rem;
+  font-weight: 700;
 }
 
 .avail-close {
@@ -2633,6 +3155,23 @@ button.btn-primary {
   color: var(--danger-color);
 }
 
+.admin-avail-person-info {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.25rem 0.75rem;
+  min-width: 0;
+}
+
+.admin-avail-unlock {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+  margin-inline-start: 0.75rem;
+}
+
 .admin-avail-day-section {
   margin-bottom: 1.25rem;
   padding-bottom: 1rem;
@@ -2688,41 +3227,132 @@ button.btn-primary {
   color: white;
 }
 
-/* Mobile fix for print OC button */
+/* Mobile: hide print OC icon in card header — available in actions modal */
 @media (max-width: 640px) {
-  .btn-print-oc {
-    font-size: 0.8rem;
-    padding: 0.15rem 0.3rem;
-    min-width: 32px;
-    min-height: 32px;
+  .top-row-icons .btn-print-oc {
+    display: none;
   }
 }
 
-/* ===================== Distance Detection ===================== */
+/* ===================== Stawki ===================== */
 
-.detected-distance {
-  margin-top: 0.5rem;
-}
-
-.distance-badge {
-  display: inline-block;
-  padding: 0.35rem 0.65rem;
-  background: rgba(37, 99, 235, 0.08);
-  border: 1px solid rgba(37, 99, 235, 0.2);
+.stawki-toggle-btn {
+  font-size: 0.82rem;
+  padding: 5px 11px;
   border-radius: 6px;
-  font-size: 0.85rem;
-  font-weight: 500;
+  min-height: unset;
+}
+
+.stawki-panel {
+  background: var(--gray-50);
+  border: 1px solid var(--gray-200);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+.stawki-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.93rem;
+}
+
+.stawki-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid var(--gray-200);
+  color: var(--gray-700);
+}
+
+.stawki-table td:last-child {
+  text-align: right;
+  font-weight: 600;
   color: var(--primary-color);
+  white-space: nowrap;
+  padding-left: 16px;
 }
 
-.distance-price {
-  color: var(--success-color);
-  font-weight: 600;
+.stawki-table tr:last-child td {
+  border-bottom: none;
 }
 
-.one-way-price {
-  color: var(--warning-color);
-  font-weight: 600;
+.stawki-note {
+  margin: 10px 0 0 0;
+  font-size: 0.85rem;
+  color: var(--gray-500);
+  border-top: 1px solid var(--gray-200);
+  padding-top: 9px;
+}
+
+/* A second note continues the first one instead of starting a new block */
+.stawki-note + .stawki-note {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.stawki-source {
+  color: var(--primary-color);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.stawki-source:active {
+  color: color-mix(in oklch, var(--primary-color), black 35%);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .stawki-source:hover {
+    color: color-mix(in oklch, var(--primary-color), black 20%);
+  }
+}
+
+/* ===================== Course price preview (OrderForm) ===================== */
+
+.price-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid color-mix(in oklch, var(--primary-color) 22%, transparent);
+  border-radius: 6px;
+  background: color-mix(in oklch, var(--primary-color) 6%, transparent);
+  font-size: 0.85rem;
+  color: var(--gray-700);
+}
+
+.price-preview-warning {
+  border-color: color-mix(in oklch, var(--warning-color) 45%, transparent);
+  background: color-mix(in oklch, var(--warning-color) 10%, transparent);
+}
+
+.price-preview-quiet {
+  border-color: var(--gray-200);
+  background: var(--gray-50);
+}
+
+/* The guidance is the main content, so it reads as text and not as a caption */
+.price-preview-warning > p,
+.price-preview-quiet > p:first-child {
+  color: var(--gray-900);
+}
+
+.price-preview-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+}
+
+.price-preview-amount {
+  flex: none;
+  margin-inline-start: auto;
+  font-size: 1rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-900);
+}
+
+.price-preview-note {
+  font-size: 0.8rem;
+  color: var(--gray-500);
 }
 
 /* ===================== Admin User Management ===================== */
@@ -3055,11 +3685,7 @@ button.btn-danger {
     flex-wrap: nowrap;
   }
 
-  .assignment-history .assignment-time {
-    width: auto;
-    white-space: nowrap;
-    margin-left: auto;
-  }
+  /* .assignment-time już ma margin-left: auto i white-space: nowrap globalnie */
 
   .edit-history-header .assignment-name {
     white-space: nowrap;
@@ -3145,7 +3771,7 @@ textarea:focus-visible,
   justify-content: space-between;
   gap: 12px;
   position: relative;
-  z-index: 1001;
+  z-index: 80; /* below modals and the side panel, so it never covers their close button */
 }
 
 .demo-banner-content {
@@ -3240,4 +3866,141 @@ textarea:focus-visible,
 
 [data-theme="dark"] .demo-banner {
   background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+}
+
+/* ===================== Assistance / Maps / Phones / Fixed locations ===================== */
+
+/* Assistance badge — teal, so it never reads as the purple OC badge */
+.assistance-badge {
+  display: inline-block;
+  padding: 0.15rem 0.4rem;
+  background: rgba(13, 148, 136, 0.12);
+  color: #0f766e;
+  font-size: 0.7rem;
+  font-weight: 700;
+  border-radius: 3px;
+  border: 1px solid rgba(13, 148, 136, 0.35);
+  letter-spacing: 0.02em;
+}
+
+[data-theme="dark"] .assistance-badge {
+  background: rgba(45, 212, 191, 0.15);
+  color: #5eead4;
+  border-color: rgba(45, 212, 191, 0.4);
+}
+
+/* Pin next to the location — a 32px tap target around a 14px icon */
+.maps-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  margin: -8px -6px -8px -4px;
+  border-radius: 6px;
+  color: var(--primary-color);
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+
+.maps-link:hover {
+  background: var(--gray-100);
+}
+
+.maps-link:focus-visible,
+.modal-maps-link:focus-visible,
+.notes-phone-link:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+}
+
+.modal-maps-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--primary-color);
+  text-decoration: none;
+}
+
+/* Phone numbers inside notes */
+.notes-phone-link {
+  color: var(--primary-color);
+  font-weight: 600;
+  font-style: normal;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+/* Quick-pick of fixed OC handover points (below the insurer select) */
+.fixed-locations {
+  margin-top: 0.6rem;
+}
+
+.fixed-locations-hint {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--gray-500);
+  margin-bottom: 0.35rem;
+}
+
+.fixed-locations-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.fixed-location-chip {
+  padding: 0.3rem 0.65rem;
+  border: 1px solid var(--gray-300);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--gray-700);
+  font-size: 0.8rem;
+  min-height: 32px;
+  min-width: auto;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.fixed-location-chip:hover {
+  border-color: var(--primary-color);
+  color: var(--primary-color);
+  transform: none;
+}
+
+.fixed-location-chip.selected {
+  background: var(--primary-color);
+  border-color: var(--primary-color);
+  color: white;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fixed-location-chip {
+    transition: none;
+  }
+}
+
+/* Card opened from the bell on desktop: no actions modal there, so point at the card instead */
+.order-card-flash {
+  animation: order-card-flash 2.4s ease-out;
+}
+
+@keyframes order-card-flash {
+  0%, 35% {
+    box-shadow: 0 0 0 3px var(--primary-color);
+  }
+  100% {
+    box-shadow: 0 0 0 3px transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .order-card-flash {
+    animation-duration: 2.4s;
+    animation-timing-function: steps(1, end);
+  }
 }

@@ -5,11 +5,12 @@ const FIELD_LABELS = {
   location: 'Lokalizacja',
   notes: 'Notatki',
   insurance_company: 'Ubezpieczyciel',
-  is_one_way: 'Kurs jednostronny'
+  is_one_way: 'Kurs jednostronny',
+  is_assistance: 'Assistance'
 }
 
 const formatValue = (field, val) => {
-  if (field === 'is_one_way') return val === 'true' ? 'Tak' : 'Nie'
+  if (field === 'is_one_way' || field === 'is_assistance') return val === 'true' ? 'Tak' : 'Nie'
   return val || '(puste)'
 }
 
@@ -57,12 +58,12 @@ export function AssignmentHistory({ assignments, currentUserId, edits, onUnassig
                     (przypisany przez {assignment.assigned_by_profile.name})
                   </span>
                 )}
-                <span className="assignment-time">
-                  {formatTimestamp(assignment.assigned_at)}
-                </span>
                 {index === 0 && (
                   <span className="first-badge">Pierwszy</span>
                 )}
+                <span className="assignment-time">
+                  {formatTimestamp(assignment.assigned_at)}
+                </span>
                 {onUnassignOther && assignment.user_id !== currentUserId && (
                   <button
                     className="btn-unassign-other"

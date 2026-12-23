@@ -1,9 +1,21 @@
-import { pricingRules, distanceRules, defaultPrice } from './pricingRules'
+import { pricingRules, distanceRules, distancePrices, defaultPrice, krakowPrice } from './pricingRules'
 import { detectCityInLocation } from './cityService'
+import { detectPostalCodeInLocation } from './postalCodeService'
+
+function escapeRegex(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// Sprawdza czy keyword występuje w tekście jako osobne słowo / fraza,
+// żeby "nord" nie matchowało "nordycka", a "wrocław" nie matchował "wrocławska".
+function containsAsWord(text, keyword) {
+  const re = new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegex(keyword)}([^\\p{L}\\p{N}]|$)`, 'iu')
+  return re.test(text)
+}
 
 /**
  * Parsuje string lokalizacji i wyodrębnia komponenty
- * @param {string} locationString - np. "wydanie Balice OC", "transfer serwis Grota"
+ * @param {string} locationString - np. "wydanie Balice OC", "transfer serwis Nord"
  * @returns {{ operationType: string, hasOC: boolean, hasSerwis: boolean, location: string, distanceKm: number|null }}
  */
 export function parseLocation(locationString) {
@@ -66,19 +78,55 @@ export function parseLocation(locationString) {
 }
 
 /**
- * Parsuje lokalizację wraz z wykryciem miasta z bazy (async)
+ * Parsuje lokalizację i ustala dystans oraz strefę (async)
+ *
+ * Kolejność źródeł dystansu: wpisane "XXkm" → kod pocztowy → miasto z bazy.
+ * Wpisany dystans to świadoma korekta, kod jest dokładniejszy niż nazwa miejscowości,
+ * a lista miast zostaje jako fallback dla adresu bez kodu.
+ *
+ * Strefa ('city' = Kraków, 'outside' = poza Krakowem, null = nieznana) pochodzi
+ * z kodu, a gdy go nie ma — z miasta z listy (Krakowa nie ma na liście).
+ *
  * @param {string} locationString - np. "wydanie Warszawa ul. Puławska"
- * @returns {Promise<{ operationType: string, hasOC: boolean, hasSerwis: boolean, location: string, distanceKm: number|null, detectedCity: string|null }>}
+ * @returns {Promise<{ operationType: string, hasOC: boolean, hasSerwis: boolean, location: string, distanceKm: number|null, distanceSource: string|null, zone: string|null, postalCode: string|null, place: string|null, unknownPostalCode: boolean, detectedCity: string|null, detectedCityName: string|null }>}
  */
 export async function parseLocationAsync(locationString) {
   const parsed = parseLocation(locationString)
+  parsed.distanceSource = parsed.distanceKm !== null ? 'manual' : null
+  parsed.detectedCity = null
+  parsed.detectedCityName = null
+  parsed.zone = null
+  parsed.postalCode = null
+  parsed.place = null
+  parsed.unknownPostalCode = false
 
-  // Jeśli nie wykryto dystansu z "XXkm", spróbuj wykryć miasto z bazy
-  if (parsed.distanceKm === null) {
-    const { city, distanceKm } = await detectCityInLocation(locationString)
+  const postal = await detectPostalCodeInLocation(locationString)
+  if (postal) {
+    parsed.postalCode = postal.code
+    parsed.unknownPostalCode = postal.unknown
+    if (!postal.unknown) {
+      parsed.place = postal.place
+      parsed.zone = postal.inKrakow ? 'city' : 'outside'
+      if (parsed.distanceKm === null) {
+        parsed.distanceKm = postal.distanceKm
+        parsed.distanceSource = 'postal'
+      }
+    }
+  }
+
+  // Lista miast nie jest potrzebna, gdy kod już dał dystans
+  if (parsed.distanceSource !== 'postal') {
+    const { city, cityName, distanceKm } = await detectCityInLocation(locationString)
     if (distanceKm !== null) {
-      parsed.distanceKm = distanceKm
       parsed.detectedCity = city
+      parsed.detectedCityName = cityName
+      if (parsed.distanceKm === null) {
+        parsed.distanceKm = distanceKm
+        parsed.distanceSource = 'city'
+      }
+    }
+    if (parsed.zone === null && city !== null) {
+      parsed.zone = 'outside'
     }
   }
 
@@ -92,10 +140,11 @@ export async function parseLocationAsync(locationString) {
  * @param {Object} options - opcje dodatkowe
  * @param {boolean} options.isOneWay - czy kurs tylko w jedną stronę (mnożnik x1,5 dla >100km)
  * @param {number} options.distanceKm - dystans w km (jeśli już wykryty)
- * @returns {{ price: number, ruleId: string, ruleName: string, confidence: 'high'|'medium'|'low', distanceKm: number|null, isOneWayApplied: boolean }}
+ * @param {string} options.zone - 'city' (Kraków), 'outside' (poza Krakowem) lub null, gdy nieznane
+ * @returns {{ price: number, ruleId: string, ruleName: string, confidence: 'high'|'medium'|'low', distanceKm: number|null, isOneWayApplied: boolean, zone: string|null }}
  */
 export function calculatePrice(locationString, insuranceCompany = '', options = {}) {
-  const { isOneWay = false, distanceKm: providedDistance = null } = options
+  const { isOneWay = false, distanceKm: providedDistance = null, zone = null } = options
   const parsed = parseLocation(locationString)
   const locationLower = (locationString || '').toLowerCase()
   const insuranceLower = (insuranceCompany || '').toLowerCase()
@@ -132,19 +181,25 @@ export function calculatePrice(locationString, insuranceCompany = '', options = 
       continue
     }
 
-    // Sprawdź słowa kluczowe lokalizacji
+    // Reguły opisujące Kraków ustępują, gdy adres jest na pewno poza miastem:
+    // cenę wyznacza wtedy tabela dystansowa (OC poza Krakowem liczone z dystansu)
+    if (rule.cityOnly && zone === 'outside') {
+      continue
+    }
+
+    // Sprawdź słowa kluczowe lokalizacji (jako osobne słowa)
     const hasKeyword = rule.locationKeywords.some(keyword =>
-      locationLower.includes(keyword.toLowerCase()) ||
-      insuranceLower.includes(keyword.toLowerCase())
+      containsAsWord(locationLower, keyword.toLowerCase()) ||
+      containsAsWord(insuranceLower, keyword.toLowerCase())
     )
 
     if (!hasKeyword && rule.locationKeywords.length > 0) {
       continue
     }
 
-    // Sprawdź słowa wykluczające
+    // Sprawdź słowa wykluczające (jako osobne słowa)
     const hasExcluded = rule.excludeKeywords.some(keyword =>
-      locationLower.includes(keyword.toLowerCase())
+      containsAsWord(locationLower, keyword.toLowerCase())
     )
 
     if (hasExcluded) {
@@ -176,13 +231,17 @@ export function calculatePrice(locationString, insuranceCompany = '', options = 
       ruleName: rule.name,
       confidence,
       distanceKm,
-      isOneWayApplied
+      isOneWayApplied,
+      zone
     }
   }
 
   // Żadna reguła nie pasuje - użyj kalkulacji dystansowej
   if (distanceKm !== null) {
-    let price = calculateDistancePrice(distanceKm)
+    // Kod w Krakowie to kurs miejski; wpisany dystans powyżej 100 km
+    // mówi jednak, że miejsce jest daleko, więc wygrywa tabela
+    const inCity = zone === 'city' && distanceKm <= distanceRules.threshold
+    let price = inCity ? krakowPrice : calculateDistancePrice(distanceKm)
     let isOneWayApplied = false
 
     // Mnożnik x1,5 dla kursów w jedną stronę powyżej 100km
@@ -193,11 +252,12 @@ export function calculatePrice(locationString, insuranceCompany = '', options = 
 
     return {
       price,
-      ruleId: 'distance_calculated',
-      ruleName: `Dystans ${distanceKm}km`,
-      confidence: 'medium',
+      ruleId: inCity ? 'krakow_zone' : 'distance_calculated',
+      ruleName: inCity ? 'Kraków' : `Dystans ${distanceKm}km`,
+      confidence: inCity ? 'high' : 'medium',
       distanceKm,
-      isOneWayApplied
+      isOneWayApplied,
+      zone
     }
   }
 
@@ -208,7 +268,8 @@ export function calculatePrice(locationString, insuranceCompany = '', options = 
     ruleName: 'Domyślna cena',
     confidence: 'low',
     distanceKm: null,
-    isOneWayApplied: false
+    isOneWayApplied: false,
+    zone
   }
 }
 
@@ -218,18 +279,24 @@ export function calculatePrice(locationString, insuranceCompany = '', options = 
  * @param {string} insuranceCompany - firma ubezpieczeniowa (opcjonalne)
  * @param {Object} options - opcje dodatkowe
  * @param {boolean} options.isOneWay - czy kurs tylko w jedną stronę
- * @returns {Promise<{ price: number, ruleId: string, ruleName: string, confidence: 'high'|'medium'|'low', distanceKm: number|null, isOneWayApplied: boolean, detectedCity: string|null }>}
+ * @returns {Promise<{ price: number, ruleId: string, ruleName: string, confidence: 'high'|'medium'|'low', distanceKm: number|null, isOneWayApplied: boolean, zone: string|null, distanceSource: string|null, postalCode: string|null, place: string|null, unknownPostalCode: boolean, detectedCity: string|null, detectedCityName: string|null }>}
  */
 export async function calculatePriceAsync(locationString, insuranceCompany = '', options = {}) {
   const parsed = await parseLocationAsync(locationString)
   const result = calculatePrice(locationString, insuranceCompany, {
     ...options,
-    distanceKm: parsed.distanceKm
+    distanceKm: parsed.distanceKm,
+    zone: parsed.zone
   })
 
   return {
     ...result,
-    detectedCity: parsed.detectedCity || null
+    distanceSource: parsed.distanceSource,
+    postalCode: parsed.postalCode,
+    place: parsed.place,
+    unknownPostalCode: parsed.unknownPostalCode,
+    detectedCity: parsed.detectedCity,
+    detectedCityName: parsed.detectedCityName
   }
 }
 
@@ -240,14 +307,14 @@ export async function calculatePriceAsync(locationString, insuranceCompany = '',
  */
 export function calculateDistancePrice(distanceKm) {
   if (distanceKm <= 40) {
-    return 50 // Balice i do 40km
+    return distancePrices.upTo40
   }
   if (distanceKm <= 100) {
-    return 70 // 40-100km
+    return distancePrices.upTo100
   }
 
-  // Powyżej 100km: bazowa 70zł + 12zł za każde 50km powyżej 100km
+  // Powyżej 100km: stawka do 100km + dopłata za każde rozpoczęte 50km powyżej 100km
   const extraKm = distanceKm - distanceRules.threshold
   const increments = Math.ceil(extraKm / distanceRules.increment)
-  return 70 + (increments * distanceRules.pricePerIncrement)
+  return distancePrices.upTo100 + (increments * distanceRules.pricePerIncrement)
 }

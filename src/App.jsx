@@ -17,6 +17,7 @@ import { AdminUserManagement } from './components/AdminUserManagement'
 import { CompleteProfile } from './components/CompleteProfile'
 import { AboutModal } from './components/AboutModal'
 import { ErrorBoundary } from './components/ErrorBoundary'
+import { NotificationBell } from './components/NotificationBell'
 
 function useDarkMode() {
   const [dark, setDark] = useState(() => {
@@ -38,6 +39,7 @@ function App() {
   const isOnline = useOnlineStatus()
   const { subscribed, supported, subscribe, unsubscribe, loading: pushLoading } = usePushNotifications(user?.id)
   const [showPushSettings, setShowPushSettings] = useState(false)
+  const [pushProcessing, setPushProcessing] = useState(false)
   const [showAvailability, setShowAvailability] = useState(false)
   const [showFeedback, setShowFeedback] = useState(false)
   const [showKursy, setShowKursy] = useState(false)
@@ -65,6 +67,8 @@ function App() {
   useScrollLock(showKursy || showPushSettings)
 
   const handleSubscribe = useCallback(async () => {
+    if (pushProcessing) return
+    setPushProcessing(true)
     try {
       await subscribe()
       toast.success('Powiadomienia włączone!')
@@ -75,8 +79,10 @@ function App() {
       } else {
         toast.error('Nie udało się włączyć powiadomień')
       }
+    } finally {
+      setPushProcessing(false)
     }
-  }, [subscribe])
+  }, [subscribe, pushProcessing])
 
   // Automatyczna subskrypcja przy pierwszym zalogowaniu
   useEffect(() => {
@@ -95,12 +101,16 @@ function App() {
   }, [user, subscribed, pushLoading, supported, handleSubscribe])
 
   const handleUnsubscribe = async () => {
+    if (pushProcessing) return
+    setPushProcessing(true)
     try {
       await unsubscribe()
       toast.success('Powiadomienia wyłączone')
     } catch (error) {
       console.error('Failed to unsubscribe:', error)
       toast.error('Nie udało się wyłączyć powiadomień')
+    } finally {
+      setPushProcessing(false)
     }
   }
 
@@ -120,12 +130,18 @@ function App() {
     return () => document.removeEventListener('mousedown', handleClick)
   }, [showMenu])
 
-  // Deep link: odczytaj ?order=ID z URL przy załadowaniu
+  // Deep link: odczytaj ?order=ID lub ?action=X z URL przy załadowaniu
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     const orderId = params.get('order')
+    const action = params.get('action')
     if (orderId) {
       setHighlightOrderId(orderId)
+    }
+    if (action === 'availability') {
+      setShowAvailability(true)
+    }
+    if (orderId || action) {
       window.history.replaceState({}, '', '/')
     }
   }, [])
@@ -135,6 +151,9 @@ function App() {
     const handler = (event) => {
       if (event.data?.type === 'OPEN_ORDER') {
         setHighlightOrderId(event.data.orderId)
+      }
+      if (event.data?.type === 'OPEN_ACTION' && event.data.action === 'availability') {
+        setShowAvailability(true)
       }
     }
     navigator.serviceWorker?.addEventListener('message', handler)
@@ -329,6 +348,13 @@ function App() {
               )}
             </div>
           </div>
+          <NotificationBell
+            userId={user?.id}
+            isAdmin={isAdmin}
+            isOnline={isOnline}
+            onOpenOrder={setHighlightOrderId}
+            onOpenAvailability={() => setShowAvailability(true)}
+          />
           <div className="header-menu-wrapper" ref={menuRef}>
             <button
               onClick={() => setShowMenu(v => !v)}
@@ -386,8 +412,8 @@ function App() {
                     onClick={() => { togglePushSettings(); setShowMenu(false) }}
                     disabled={!isOnline}
                   >
-                    <span className="header-menu-icon" aria-hidden="true">🔔</span>
-                    Powiadomienia
+                    <span className="header-menu-icon" aria-hidden="true">📲</span>
+                    Powiadomienia push
                   </button>
                 )}
                 <button
@@ -445,20 +471,22 @@ function App() {
                     <button
                       onClick={handleUnsubscribe}
                       className="btn-secondary"
-                      disabled={!isOnline}
+                      disabled={!isOnline || pushProcessing}
+                      aria-busy={pushProcessing}
                     >
-                      Wyłącz powiadomienia
+                      {pushProcessing ? 'Wyłączanie…' : 'Wyłącz powiadomienia'}
                     </button>
                   ) : (
                     <button
                       onClick={handleSubscribe}
                       className="btn-primary"
-                      disabled={!isOnline}
+                      disabled={!isOnline || pushProcessing}
+                      aria-busy={pushProcessing}
                     >
-                      Włącz powiadomienia
+                      {pushProcessing ? 'Włączanie…' : 'Włącz powiadomienia'}
                     </button>
                   )}
-                  <button onClick={togglePushSettings} className="btn-secondary">
+                  <button onClick={togglePushSettings} className="btn-secondary" disabled={pushProcessing}>
                     Zamknij
                   </button>
                 </div>

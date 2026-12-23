@@ -1,14 +1,119 @@
 import { useState, useEffect, useCallback } from 'react'
 import { useAvailability } from '../hooks/useAvailability'
 import { findVehicleByPlate } from '../lib/vehicleService'
-import { detectCityInLocation } from '../lib/cityService'
-import { calculateDistancePrice } from '../lib/priceCalculator'
+import { calculatePriceAsync } from '../lib/priceCalculator'
+import { FIXED_LOCATIONS, findFixedLocation } from '../lib/fixedLocations'
 
 const INSURANCE_COMPANIES = ['PZU', 'WARTA', 'VIG', 'ALLIANZ', 'TUW', 'INNE']
 
+// Automatyczny dopisek w notatkach dla zleceń z PZU (przypomnienie o ankiecie z TU)
+const PZU_SURVEY_NOTE = 'Poinformować klienta, że PZU będzie dzwonić z ankietą'
+
+// Jak długo po ostatnim znaku w lokalizacji liczymy wycenę
+const PREVIEW_DEBOUNCE_MS = 300
+
+// Reguły, których kwota nie wymaga wyjaśnienia w podglądzie
+const TABLE_RULES = ['distance_calculated', 'krakow_zone', 'default']
+
+/**
+ * Składa location zapisywane w zleceniu — tak samo dla podglądu, jak i przy zapisie
+ * @returns {string} np. "wydanie Balice OC"
+ */
+function composeLocation(operationType, location, ocSprwacy) {
+  return [operationType, location.trim(), ocSprwacy ? 'OC' : ''].filter(Boolean).join(' ')
+}
+
+/**
+ * Podgląd wyceny pod polem lokalizacji: skąd wiadomo, jak daleko jest, i ile za to płacą.
+ * estimate === null oznacza, że wycena właśnie jest liczona.
+ */
+function EstimatePreview({ estimate, isOneWay }) {
+  if (!estimate) {
+    return (
+      <div className="price-preview" role="status">
+        <p>Liczenie dystansu…</p>
+      </div>
+    )
+  }
+
+  const unknownCode = estimate.unknownPostalCode
+  const isDefault = estimate.ruleId === 'default'
+
+  let source
+  if (estimate.distanceSource === 'postal') {
+    source = `${estimate.place} (${estimate.postalCode}), ${estimate.distanceKm} km`
+  } else if (estimate.distanceSource === 'manual') {
+    source = `${estimate.distanceKm} km wpisane ręcznie`
+  } else if (estimate.distanceSource === 'city') {
+    source = `${estimate.detectedCityName}, ${estimate.distanceKm} km (z listy miast)`
+  } else {
+    source = 'Cena domyślna'
+  }
+
+  let message = null
+  if (unknownCode) {
+    message = `Nieznany kod pocztowy ${estimate.postalCode}. Wpisz dystans w km, np. 45 km.`
+  } else if (isDefault) {
+    message = 'Nie rozpoznano miejsca. Dodaj kod pocztowy (np. 31-128) albo dystans w km.'
+  }
+
+  const notes = []
+  if (estimate.isOneWayApplied) {
+    notes.push(`w jedną stronę, ×1,5 (bez mnożnika ${Math.round(estimate.price / 1.5)} zł)`)
+  } else if (isOneWay && estimate.distanceKm === null) {
+    notes.push('dodaj dystans w adresie, aby zastosować mnożnik ×1,5')
+  }
+  if (!TABLE_RULES.includes(estimate.ruleId)) {
+    notes.push(`stawka: ${estimate.ruleName}`)
+  }
+
+  const tone = unknownCode ? 'price-preview-warning' : isDefault ? 'price-preview-quiet' : ''
+
+  return (
+    <div className={`price-preview ${tone}`} role="status">
+      {message && <p>{message}</p>}
+      <p className="price-preview-line">
+        <span>{source}</span>
+        <strong className="price-preview-amount">{estimate.price} zł</strong>
+      </p>
+      {notes.map(note => (
+        <span key={note} className="price-preview-note">{note}</span>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Quick-pick of fixed handover points for OC orders. Picking one fills in the location;
+ * the card then links that point's full address to Google Maps.
+ */
+function FixedLocationPicker({ location, onPick, disabled }) {
+  const selectedId = findFixedLocation(location)?.id
+  return (
+    <div className="fixed-locations" role="group" aria-label="Stałe miejsca wydań">
+      <span className="fixed-locations-hint">Stałe miejsca</span>
+      <div className="fixed-locations-chips">
+        {FIXED_LOCATIONS.map(entry => (
+          <button
+            key={entry.id}
+            type="button"
+            className={`fixed-location-chip ${selectedId === entry.id ? 'selected' : ''}`}
+            aria-pressed={selectedId === entry.id}
+            title={entry.address}
+            onClick={() => onPick(entry.label)}
+            disabled={disabled}
+          >
+            {entry.label}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 /**
  * Parsuje string lokalizacji i wyodrębnia komponenty
- * @param {string} locationString - np. "transfer komis Opolska OC"
+ * @param {string} locationString - np. "transfer komis Vistula OC"
  * @returns {{ operationType: string, hasOC: boolean, cleanLocation: string }}
  */
 function parseLocationString(locationString) {
@@ -38,8 +143,8 @@ function parseLocationString(locationString) {
   return { operationType, hasOC, cleanLocation }
 }
 
-export function OrderForm({ onSubmit, initialData, onCancel }) {
-  // Parsuj initialData.location przy edycji
+export function OrderForm({ onSubmit, initialData, onCancel, isDuplicate = false }) {
+  // Parsuj initialData.location przy edycji lub duplikowaniu
   const parsedLocation = parseLocationString(initialData?.location)
 
   const [formData, setFormData] = useState({
@@ -53,15 +158,21 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
   const [ocSprwacy, setOcSprawcy] = useState(
     !!initialData?.insurance_company || parsedLocation.hasOC
   )
+  // OC sprawcy and Assistance are mutually exclusive: an order is one, the other or neither
+  const [isAssistance, setIsAssistance] = useState(!!initialData?.is_assistance)
   const [operationType, setOperationType] = useState(parsedLocation.operationType)
   const [errors, setErrors] = useState({})
   const [submitting, setSubmitting] = useState(false)
   const [dateAvailability, setDateAvailability] = useState([])
   const { fetchDateAvailability } = useAvailability()
   const [detectedMarka, setDetectedMarka] = useState('')
-  const [detectedDistance, setDetectedDistance] = useState(null)
-  const [detectedCity, setDetectedCity] = useState(null)
+  // Wycena dla dokładnie tego adresu, ubezpieczyciela i flagi, które są teraz w formularzu
+  const [estimate, setEstimate] = useState(null)
   const [isOneWay, setIsOneWay] = useState(initialData?.is_one_way || false)
+  const [notifyWhatsapp, setNotifyWhatsapp] = useState(true)
+  const [notifyPush, setNotifyPush] = useState(true)
+  // Duplikat startuje z danymi źródła, ale zapisuje się jako nowe zlecenie
+  const isEditing = !!initialData && !isDuplicate
 
   useEffect(() => {
     if (formData.date) {
@@ -71,25 +182,57 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
     }
   }, [formData.date, fetchDateAvailability])
 
-  // Wykryj dystans z bazy miast przy zmianie lokalizacji
+  // Auto-dopisek dla PZU: dodaj/usuń przypomnienie o ankiecie zależnie od ubezpieczyciela
   useEffect(() => {
-    async function detectDistance() {
-      if (formData.location.trim().length >= 3) {
-        const { city, distanceKm } = await detectCityInLocation(formData.location)
-        setDetectedDistance(distanceKm)
-        setDetectedCity(city)
-        // Resetuj isOneWay jeśli dystans <= 100km
-        if (distanceKm === null || distanceKm <= 100) {
+    setFormData(prev => {
+      const hasNote = prev.notes.includes(PZU_SURVEY_NOTE)
+      if (formData.insurance_company === 'PZU' && !hasNote) {
+        return { ...prev, notes: prev.notes ? `${PZU_SURVEY_NOTE}\n${prev.notes}` : PZU_SURVEY_NOTE }
+      }
+      if (formData.insurance_company !== 'PZU' && hasNote) {
+        const cleaned = prev.notes
+          .split('\n')
+          .filter(line => line.trim() !== PZU_SURVEY_NOTE)
+          .join('\n')
+          .trim()
+        return { ...prev, notes: cleaned }
+      }
+      return prev
+    })
+  }, [formData.insurance_company])
+
+  const composedLocation = composeLocation(operationType, formData.location, ocSprwacy)
+  const estimateKey = `${composedLocation}\n${formData.insurance_company || ''}\n${isOneWay}`
+
+  // Wycena kursu pod polem lokalizacji. Wynik nosi klucz danych, dla których został
+  // policzony, bo odpowiedzi przychodzą asynchronicznie — podgląd nie pokazuje kwoty
+  // dla starego adresu.
+  useEffect(() => {
+    if (!formData.location.trim()) return
+
+    let cancelled = false
+    const timer = setTimeout(async () => {
+      try {
+        const result = await calculatePriceAsync(composedLocation, formData.insurance_company, { isOneWay })
+        if (cancelled) return
+        setEstimate({ key: estimateKey, result })
+        // Mnożnik „w jedną stronę" dotyczy tylko dystansu powyżej 100 km. Przy nieznanym
+        // dystansie flaga zostaje bez zmian — kiedyś znikała przy każdej edycji zlecenia.
+        if (result.distanceKm !== null && result.distanceKm <= 100) {
           setIsOneWay(false)
         }
-      } else {
-        setDetectedDistance(null)
-        setDetectedCity(null)
-        setIsOneWay(false)
+      } catch (error) {
+        console.error('Error estimating the course price:', error)
       }
+    }, PREVIEW_DEBOUNCE_MS)
+
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
     }
-    detectDistance()
-  }, [formData.location])
+  }, [composedLocation, estimateKey, formData.insurance_company, formData.location, isOneWay])
+
+  const currentEstimate = estimate?.key === estimateKey ? estimate.result : null
 
   function handleChange(e) {
     const { name, value } = e.target
@@ -147,16 +290,14 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
 
     setSubmitting(true)
     try {
-      const composedLocation = [
-        operationType,
-        formData.location.trim(),
-        ocSprwacy ? 'OC' : ''
-      ].filter(Boolean).join(' ')
-
       await onSubmit({
         ...formData,
         location: composedLocation,
-        is_one_way: isOneWay && detectedDistance && detectedDistance > 100
+        // Czy mnożnik x1,5 ma zastosowanie, decyduje kalkulator (tylko powyżej 100 km)
+        is_one_way: isOneWay,
+        is_assistance: isAssistance,
+        notify_whatsapp: !isEditing && notifyWhatsapp,
+        notify_push: isEditing ? true : notifyPush
       })
     } catch (error) {
       console.error('Error submitting form:', error)
@@ -260,6 +401,7 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
           value={formData.time}
           onChange={handleChange}
           disabled={submitting}
+          autoFocus={isDuplicate}
         />
         {errors.time && <span className="error">{errors.time}</span>}
       </div>
@@ -303,22 +445,12 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
           maxLength="200"
         />
         {errors.location && <span className="error">{errors.location}</span>}
-        {detectedCity && detectedDistance && (
-          <div className="detected-distance">
-            <span className="distance-badge">
-              {detectedCity}: {detectedDistance} km
-              {detectedDistance > 100 && (
-                <span className="distance-price">
-                  {' '}~{calculateDistancePrice(detectedDistance)} zł
-                  {isOneWay && <span className="one-way-price"> → {Math.round(calculateDistancePrice(detectedDistance) * 1.5)} zł (x1,5)</span>}
-                </span>
-              )}
-            </span>
-          </div>
+        {formData.location.trim() !== '' && (
+          <EstimatePreview estimate={currentEstimate} isOneWay={isOneWay} />
         )}
       </div>
 
-      {detectedDistance && detectedDistance > 100 && (
+      {(isOneWay || (currentEstimate && currentEstimate.distanceKm > 100)) && (
         <div className="form-group">
           <label className="checkbox-label">
             <input
@@ -341,8 +473,11 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
               setOcSprawcy(e.target.checked)
               if (!e.target.checked) {
                 setFormData(prev => ({ ...prev, insurance_company: null }))
-              } else if (!formData.insurance_company) {
-                setFormData(prev => ({ ...prev, insurance_company: 'PZU' }))
+              } else {
+                setIsAssistance(false)
+                if (!formData.insurance_company) {
+                  setFormData(prev => ({ ...prev, insurance_company: 'PZU' }))
+                }
               }
             }}
             disabled={submitting || operationType === 'transfer'}
@@ -370,8 +505,34 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
                 <option key={company} value={company}>{company}</option>
               ))}
             </select>
+            <FixedLocationPicker
+              location={formData.location}
+              onPick={(label) => {
+                setFormData(prev => ({ ...prev, location: label }))
+                setErrors(prev => ({ ...prev, location: null }))
+              }}
+              disabled={submitting}
+            />
           </>
         )}
+      </div>
+
+      <div className="form-group">
+        <label className="checkbox-label">
+          <input
+            type="checkbox"
+            checked={isAssistance}
+            onChange={(e) => {
+              setIsAssistance(e.target.checked)
+              if (e.target.checked) {
+                setOcSprawcy(false)
+                setFormData(prev => ({ ...prev, insurance_company: null }))
+              }
+            }}
+            disabled={submitting}
+          />
+          Assistance
+        </label>
       </div>
 
       <div className="form-group">
@@ -386,7 +547,31 @@ export function OrderForm({ onSubmit, initialData, onCancel }) {
           disabled={submitting}
           maxLength="2000"
         />
+        {errors.notes && <span className="error">{errors.notes}</span>}
       </div>
+
+      {!isEditing && (
+        <div className="form-group">
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={notifyPush}
+              onChange={(e) => setNotifyPush(e.target.checked)}
+              disabled={submitting}
+            />
+            Wyślij powiadomienie push
+          </label>
+          <label className="checkbox-label">
+            <input
+              type="checkbox"
+              checked={notifyWhatsapp}
+              onChange={(e) => setNotifyWhatsapp(e.target.checked)}
+              disabled={submitting}
+            />
+            Wyślij na grupę WhatsApp
+          </label>
+        </div>
+      )}
 
       <div className="form-actions">
         <button type="button" onClick={onCancel} disabled={submitting}>

@@ -3,12 +3,20 @@ import { renderHook, act, waitFor } from '@testing-library/react'
 import { useAuth } from '../hooks/useAuth'
 import { mockSupabaseAuth, resetMocks } from './mocks/supabase'
 
-vi.mock('../lib/supabase', () => ({
-  supabase: {
-    auth: mockSupabaseAuth,
-    from: vi.fn(),
-  },
-}))
+// Fabryka mocka jest hoistowana ponad importy — moduł z mockami ładujemy dynamicznie,
+// inaczej vitest wywala się na TDZ ("Cannot access ... before initialization").
+vi.mock('../lib/supabase', async () => {
+  const mocks = await import('./mocks/supabase')
+  return {
+    supabase: {
+      auth: mocks.mockSupabaseAuth,
+      from: vi.fn(),
+    },
+  }
+})
+
+// These tests cover the regular sign-in, which the demo replaces with an automatic one
+vi.mock('../lib/demo-mode', () => ({ isDemoMode: () => false }))
 
 describe('useAuth', () => {
   beforeEach(() => {
